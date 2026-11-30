@@ -568,6 +568,7 @@ tr.msub td{padding:0 3px 9px;border-bottom:1px solid var(--line)}
 /* filamentos de cada mesa: fichas + a lista de onde se acrescenta */
 .msub .mfil{display:flex;gap:5px;align-items:center;flex-wrap:wrap;margin-top:5px}
 .msub .mfil .mfadd{flex:none;padding:4px 10px;font-size:12px}
+.msub .mfil select.mcop{flex:none;width:auto}
 .msub .mfil .mfdef{font-size:12px;color:var(--dim)}
 .chipf{display:inline-flex;align-items:center;gap:4px;font-size:10.5px;line-height:1;
   background:rgba(255,159,46,.13);border:1px solid rgba(255,159,46,.35);color:var(--accent2);
@@ -2410,7 +2411,8 @@ function delFil(nome){
   const emMesas=mesas.filter(m=>(m[5]||[]).includes(n)).length;
   if(!confirm(tr('fpApagar',{n})+(emMesas?'\n\n'+tr('fpApagarMesas',{n:emMesas}):''))) return;
   FILS.splice(i,1);
-  mesas.forEach(m=>{ if(m[5]) m[5]=m[5].filter(v=>v!==n); });
+  mesas.forEach(m=>{ const k=(m[5]||[]).indexOf(n);   /* as gramas saem com o nome */
+                     if(k>=0){ m[5].splice(k,1); (m[7]||[]).splice(k,1); } });
   const resto=todosFils();
   el('s_fil_nome').value=resto.length?resto[0].n:'';
   drawFils(); aplicaFilamento();
@@ -2654,7 +2656,8 @@ function gastoPorFilamento(det,fDesp){
    serve para dizer "não chega". */
 function avisoStock(det,fDesp){
   if(!BOB.ok) return '';
-  const gasto=gastoPorFilamento(det,fDesp);
+  /* mesa com baixa dada já saiu do stock: contá-la outra vez dava falta a dobrar */
+  const gasto=gastoPorFilamento(det.filter(d=>!baixaDaMesa(d.i)),fDesp);
   const faltam=[];
   Object.keys(gasto).forEach(n=>{
     const f=bobVivo(n); if(!f) return;
@@ -3000,7 +3003,7 @@ const gDado = v => { const x=parseFloat(v); return isFinite(x)&&x>0 ? x : null; 
    reparte o que sobra por igual — que é o que a app sempre fez quando não havia
    forma de saber. Com um filamento só, leva tudo e não se pergunta nada. */
 function repartoMesa(m, fils){
-  const tot=parseFloat(m[0])||0, dados=m[7]||[];
+  const tot=pesoMesa(m), dados=m[7]||[];
   const escrito=fils.map((_,i)=>gDado(dados[i]));
   const somaEscrita=escrito.reduce((a,v)=>a+(v||0),0);
   const auto=escrito.filter(v=>v===null).length;
@@ -3008,6 +3011,9 @@ function repartoMesa(m, fils){
   return fils.map((f,i)=>({ f, n:f.n, auto:escrito[i]===null,
     g: escrito[i]!==null ? escrito[i] : (auto ? sobra/auto : 0) }));
 }
+/* o peso da mesa: o escrito no campo; em branco, a soma das gramas dos filamentos */
+const pesoMesa = m => parseFloat(m[0]) || Math.round((m[7]||[]).slice(0,(m[5]||[]).length)
+                        .reduce((a,v)=>a+(gDado(v)||0),0)*100)/100;
 const somaReparto = r => r.reduce((a,x)=>a+x.g,0);
 const totalPecas = () => mesas.reduce((a,m)=>a+(m[6]||0),0);
 /* estado de uma versão sem peças por mesa: reparte o total antigo pelas mesas */
@@ -3039,15 +3045,17 @@ function drawMesas(){
   mesas.forEach((m,i)=>{
     const linha=document.createElement('tr');
     const specs=[
-      [m[0],{type:'number',min:'0',step:'1',placeholder:'0'},null,v=>mesas[i][0]=parseFloat(v)||0],
+      [m[0]||'',{type:'number',min:'0',step:'1',placeholder:'0'},null,v=>mesas[i][0]=parseFloat(v)||0],
       [m[1],{type:'text',placeholder:'0h00'},null,v=>mesas[i][1]=v],
       [m[2],{type:'number',min:'0',step:'0.01',placeholder:'auto'},'slic',v=>mesas[i][2]=v],
       [m[6]??0,{type:'number',min:'0',step:'1',placeholder:'0'},null,v=>mesas[i][6]=Math.max(0,parseInt(v,10)||0)],
     ];
+    let pesoInp, refrescaAuto;
     specs.forEach(([v,a,c,set],col)=>{
       const [td,inp]=cell(v,a,c);
       /* mexer nas peças mexe no total, e o escalão de desconto segue-o como sempre seguiu */
-      inp.addEventListener('input',()=>{ set(inp.value); col===3?mudaPecas():calc(); guardaEstado(); });
+      if(!col) pesoInp=inp;
+      inp.addEventListener('input',()=>{ set(inp.value); if(!col) refrescaAuto(); col===3?mudaPecas():calc(); guardaEstado(); });
       linha.appendChild(td);
     });
     const td=document.createElement('td'), b=document.createElement('button');
@@ -3082,13 +3090,14 @@ function drawMesas(){
     /* os gramas de cada um, para o campo mostrar o que está a valer */
     const repM=()=>repartoMesa(mesas[i], usados.map(filInfo).filter(Boolean));
     const campos=[];
-    const refrescaAuto=()=>{
+    refrescaAuto=()=>{
+      pesoInp.placeholder=pesoMesa(mesas[i]).toLocaleString('pt-PT',{useGrouping:false});
       const r=repM();
       campos.forEach((c,k)=>{ if(c&&r[k]) c.placeholder=Math.round(r[k].g); });
-      const r2=repM(), tot=parseFloat(mesas[i][0])||0;
+      const r2=repM(), tot=pesoMesa(mesas[i]);
       const escritos=r2.filter(x=>!x.auto).reduce((a,x)=>a+x.g,0);
-      const todosEscritos=r2.length>1&&r2.every(x=>!x.auto);
-      nota.textContent = r2.length<2 ? ''
+      const todosEscritos=r2.every(x=>!x.auto);
+      nota.textContent = !usados.length ? ''
         : escritos>tot+0.5 ? tr('mgPassa',{g:Math.round(escritos-tot)})
         : todosEscritos&&escritos<tot-0.5 ? tr('mgFaltam',{g:Math.round(tot-escritos)})
         : '';
@@ -3111,9 +3120,7 @@ function drawMesas(){
         noz.title=tituloNaImpressora(f); noz.innerHTML=NOZZLE; c.appendChild(noz);
       }
       c.appendChild(document.createTextNode(n));
-      /* o campo dos gramas só aparece com dois materiais ou mais: com um só, os
-         gramas da mesa já são os dele e um campo a repetir isso é ruído */
-      if(usados.length>1){
+      {
         const gi=document.createElement('input');
         gi.type='number'; gi.min='0'; gi.step='1'; gi.className='mg';
         gi.title=tr('mgT'); gi.value=gDado((mesas[i][7]||[])[k])??'';
@@ -3122,6 +3129,8 @@ function drawMesas(){
           while(arr.length<usados.length) arr.push(null);
           arr[k]=gi.value===''?null:Math.max(0,parseFloat(gi.value)||0);
           mesas[i][7]=arr.slice(0,usados.length);
+          /* com um só filamento é aqui que se escreve o peso: o campo da mesa passa a segui-lo */
+          if(usados.length===1){ mesas[i][0]=0; pesoInp.value=''; }
           refrescaAuto(); calc(); guardaEstado();
         });
         campos[k]=gi; c.appendChild(gi);
@@ -3143,6 +3152,13 @@ function drawMesas(){
     add.textContent=tr('mfAdd'); add.title=tr('mfAddT');
     add.addEventListener('click',()=>abrePicker(i));
     fbox.appendChild(add);
+    if(i){   /* tudo de uma mesa de cima: peso, tempo, custo, peças, máquina, filamentos e gramas */
+      const cp=document.createElement('select'); cp.className='mcop'; cp.title=tr('mcT');
+      cp.add(new Option(tr('mcDe'),''));
+      for(let j=i-1;j>=0;j--) cp.add(new Option(tr('mcMesa',{n:j+1}),j));
+      cp.addEventListener('change',()=>copiaMesa(+cp.value,i));
+      fbox.appendChild(cp);
+    }
     fbox.appendChild(nota);
     refrescaAuto();
     td2.appendChild(fbox);
@@ -3155,6 +3171,13 @@ function opcoesImpressora(){
   return '<option value="">↳ a impressora das Definições</option>'
     + PRINTERS.map(x=>`<optgroup label="${x.g}">${g(x.l)}</optgroup>`).join('')
     + (custom.length?`<optgroup label="As minhas">${g(custom)}</optgroup>`:'');
+}
+function copiaMesa(de,para){
+  const m=mesas[para];
+  /* só pergunta se há mesmo alguma coisa para perder */
+  if((pesoMesa(m)||m[1]||m[2]||(m[5]||[]).length) && !confirm(tr('mcConf',{de:de+1,para:para+1}))) return drawMesas();
+  mesas[para]=normMesa(mesas[de]);   /* normMesa copia as listas: as duas mesas ficam independentes */
+  drawMesas(); mudaPecas(); guardaEstado();
 }
 function addMesa(){ mesas.push([0,'','',el('s_printer').value||'',true,[],0,[]]); drawMesas(); mudaPecas(); }
 /* o total de peças mudou */
@@ -3532,7 +3555,7 @@ function calc(){
   const det=[];   /* detalhe por mesa, para o rateio e o painel de posicionamento */
   const mistura=[];  /* mesas com vários filamentos e sem custo do slicer: preço médio */
   mesasAtivas.forEach((m,i)=>{
-    const g=parseFloat(m[0])||0, t=parseT(m[1]), s=parseFloat(m[2]);
+    const g=pesoMesa(m), t=parseT(m[1]), s=parseFloat(m[2]);
     const fs=filsDaMesa(m);
     /* o preço da mesa é a média dos €/kg PESADA pelos gramas de cada material.
        Enquanto ninguém escrever os gramas, o reparto é por igual e isto dá
@@ -4882,7 +4905,7 @@ function abreRegisto(on=true){
 }
 
 /* ============ armazenamento local ============ */
-const VERSAO='1.25.1';
+const VERSAO='1.26.0';
 const store={
   get(k,d){ try{ const v=localStorage.getItem('fatia:'+k); return v?JSON.parse(v):d; }catch(_){ return d; } },
   set(k,v){ try{ localStorage.setItem('fatia:'+k,JSON.stringify(v)); return true; }catch(_){ return false; } },
@@ -5063,6 +5086,10 @@ const I18N={
     mfAdd:'＋ Filamento',
     mfAddT:'Junta um filamento a esta mesa — uma vez por cor, numa impressão multicor',
     mfDef:'↳ {n} (o das Definições)',
+    mcDe:'⧉ Copiar de…',
+    mcT:'Copia tudo de uma mesa de cima: peso, tempo, custo, peças, impressora, filamentos e gramas',
+    mcMesa:'Mesa {n}',
+    mcConf:'Substituir os dados da mesa {para} pelos da mesa {de}?',
     fpParaMesa:'A juntar à mesa {n} — toca num filamento para o acrescentar.',
     modTools:'Custo de ferramentas',
     modAdd:'+ Adicionar modelo',
@@ -5379,6 +5406,10 @@ const I18N={
     mfAdd:'＋ Filament',
     mfAddT:'Add a filament to this bed — once per colour, for a multicolour print',
     mfDef:'↳ {n} (the one in Settings)',
+    mcDe:'⧉ Copy from…',
+    mcT:'Copy everything from a plate above: weight, time, cost, parts, printer, filaments and grams',
+    mcMesa:'Plate {n}',
+    mcConf:'Replace the data of plate {para} with that of plate {de}?',
     fpParaMesa:'Adding to bed {n} — tap a filament to add it.',
     modTools:'Tool cost',
     modAdd:'+ Add model',
