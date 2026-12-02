@@ -699,6 +699,10 @@ footer a{color:var(--blue);text-decoration:none}
 @keyframes fgd{from{stroke-dashoffset:1}to{stroke-dashoffset:0}}
 @keyframes fgf{to{fill-opacity:1;stroke-opacity:0;stroke-width:0}}
 @media (prefers-reduced-motion:reduce){.forge-link:hover .fgm *{animation:none}}
+/* no orçamento (papel) a marca é a normal, cheia: o contorno é só para o ecrã da app */
+.pq .forge-link .fgm .a,.pq .forge-link .fgm .c{fill-opacity:1;stroke:none;animation:none;
+  -webkit-print-color-adjust:exact;print-color-adjust:exact}
+.pq .forge-link .fgm .a{fill:#11363f}
 </style>
 </head>
 <body>
@@ -4512,6 +4516,38 @@ function collect(){
   PAC_CHK.forEach(i=>o.pac[i]=el(i).checked);
   return o;
 }
+function reporMarca(m){
+    B_TXT.forEach(k=>{ if(m[k]!==undefined) el('b_'+k).value=m[k]; });
+    el('b_on').checked=!!m.on;
+    el('q_on').checked=!!m.qr;
+    if(m.nota_on!==undefined) el('f_on').checked=!!m.nota_on;
+    LOGO=m.logo||'';
+    if(Array.isArray(m.qrs)) QRS=m.qrs.map(q=>({t:q.t||'',u:q.u||'',img:q.img||''}));
+    drawLogo(); drawQRs(); aplicaMarca();
+}
+
+/* ---- a marca também fica no servidor ----
+   O navegador guarda-a por endereço: abrir o Fatia por outro nome ou noutro
+   aparelho dava orçamentos sem logótipo. Quem não a tiver vai buscá-la. */
+const marcaAtual = () => ({on:el('b_on').checked, qr:el('q_on').checked, nota_on:el('f_on').checked,
+  logo:LOGO, qrs:QRS.map(q=>({...q})), ...Object.fromEntries(B_TXT.map(k=>[k,el('b_'+k).value]))});
+const marcaVazia = () => !LOGO && ['nome','slogan','nif','contacto','morada','site'].every(k=>!el('b_'+k).value.trim());
+let MARCA_NO_SERVIDOR=null;   /* null = ainda não se leu: não escrever por cima */
+async function iniciarMarca(){
+  try{
+    const d=await apiMemoria('marca');
+    if(d.marca && marcaVazia()){ reporMarca(d.marca); calc(); }
+    MARCA_NO_SERVIDOR=JSON.stringify(d.marca);
+    guardaEstado();
+  }catch(_){ /* fora de casa ou sem servidor: fica a do navegador */ }
+}
+function guardarMarca(){
+  if(MARCA_NO_SERVIDOR===null || marcaVazia()) return;
+  const m=marcaAtual(), j=JSON.stringify(m);
+  if(j===MARCA_NO_SERVIDOR) return;
+  MARCA_NO_SERVIDOR=j;
+  apiMemoria('marca',{method:'POST',body:JSON.stringify({marca:m})}).catch(()=>{ MARCA_NO_SERVIDOR=''; });
+}
 function apply(o){
   /* os filamentos primeiro: o s_fil_nome é um select e precisa das opções antes do valor */
   PORTES_BOB=(o.portes_bob&&typeof o.portes_bob==='object')?{...o.portes_bob}:{};
@@ -4543,15 +4579,7 @@ function apply(o){
   if(o.pac) PAC_CHK.forEach(i=>{ if(o.pac[i]!==undefined) el(i).checked=!!o.pac[i]; });
   if(o.banda) bandaEscolhida=o.banda;
   if(o.printer!==undefined) el('s_printer').value=o.printer;
-  if(o.marca){
-    B_TXT.forEach(k=>{ if(o.marca[k]!==undefined) el('b_'+k).value=o.marca[k]; });
-    el('b_on').checked=!!o.marca.on;
-    el('q_on').checked=!!o.marca.qr;
-    if(o.marca.nota_on!==undefined) el('f_on').checked=!!o.marca.nota_on;
-    LOGO=o.marca.logo||'';
-    if(Array.isArray(o.marca.qrs)) QRS=o.marca.qrs.map(q=>({t:q.t||'',u:q.u||'',img:q.img||''}));
-    drawLogo(); drawQRs(); aplicaMarca();
-  }
+  if(o.marca) reporMarca(o.marca);
 }
 function exportSettings(){
   const b=new Blob([JSON.stringify(collect(),null,2)],{type:'application/json'});
@@ -4934,7 +4962,7 @@ function abreRegisto(on=true){
 }
 
 /* ============ armazenamento local ============ */
-const VERSAO='1.27.0';
+const VERSAO='1.27.1';
 const store={
   get(k,d){ try{ const v=localStorage.getItem('fatia:'+k); return v?JSON.parse(v):d; }catch(_){ return d; } },
   set(k,v){ try{ localStorage.setItem('fatia:'+k,JSON.stringify(v)); return true; }catch(_){ return false; } },
@@ -5775,6 +5803,7 @@ function guardaEstado(){
   clearTimeout(guardaT);
   guardaT=setTimeout(()=>{
     store.set('ultimo',estado());
+    guardarMarca();
     drawAbas();                 /* o nome e o total do separador seguem o que se escreve */
     agendarMemoriaRemota();
   },400);
@@ -6140,7 +6169,7 @@ aplicarIdioma();
 ligaInfoPopups();
 mostrarLicenca();
 procurarAtualizacoes(true);
-iniciarMemoriaRemota();
+iniciarMemoriaRemota().then(iniciarMarca);
 carregaRegisto();
 </script>
 </body>

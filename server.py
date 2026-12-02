@@ -439,6 +439,11 @@ def init_db(db_path: Path) -> None:
         )
         db.execute(
             """
+            CREATE TABLE IF NOT EXISTS marca (id INTEGER PRIMARY KEY CHECK (id = 1), json TEXT NOT NULL)
+            """
+        )
+        db.execute(
+            """
             CREATE TABLE IF NOT EXISTS user_state (
               user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
               state_json TEXT NOT NULL,
@@ -731,6 +736,14 @@ class FatiaHandler(SimpleHTTPRequestHandler):
             status, payload = custo_claude(sessao)
             self.write_json(status, payload)
             return
+        if path == "/api/marca":
+            if not self.de_casa():
+                self.error_json(403, "A marca só se consulta da rede de casa")
+                return
+            with self.db() as db:
+                row = db.execute("SELECT json FROM marca WHERE id = 1").fetchone()
+            self.write_json(200, {"ok": True, "marca": json.loads(row["json"]) if row else None})
+            return
         if path in ("/api/clientes", "/api/registos") or path.startswith("/api/registos/"):
             if not self.de_casa():
                 self.error_json(403, "O registo só se consulta da rede de casa")
@@ -870,6 +883,19 @@ class FatiaHandler(SimpleHTTPRequestHandler):
                 return
             status, payload = giro_pagamento(data if isinstance(data, dict) else {})
             self.write_json(status, payload)
+            return
+        if path == "/api/marca":
+            if not self.de_casa():
+                self.error_json(403, "A marca só se escreve da rede de casa")
+                return
+            marca = data.get("marca") if isinstance(data, dict) else None
+            if not isinstance(marca, dict):
+                self.error_json(400, "Marca inválida")
+                return
+            with self.db() as db:
+                db.execute("INSERT OR REPLACE INTO marca(id, json) VALUES (1, ?)",
+                           (json.dumps(marca, ensure_ascii=False),))
+            self.write_json(200, {"ok": True})
             return
         if path.startswith(("/api/clientes", "/api/registos", "/api/folhas")):
             if not self.de_casa():
