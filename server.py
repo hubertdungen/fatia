@@ -22,6 +22,8 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
+import sso  # login único: o dono entra com a password do Authelia (ver ~/scripts/pavilion-sso)
+
 
 ROOT = Path(__file__).resolve().parent
 SESSION_COOKIE = "fatia_session"
@@ -663,6 +665,13 @@ class FatiaHandler(SimpleHTTPRequestHandler):
         return "; ".join(parts)
 
     def current_user(self) -> sqlite3.Row | None:
+        ident = sso.proxy_identity(self.headers)  # atrás do Caddy+Authelia: entra sem formulário
+        if ident:
+            with self.db() as db:
+                row = db.execute("SELECT id, username FROM users WHERE username = ?",
+                                 (sso.alias_username(ident["username"]),)).fetchone()
+            if row:
+                return row
         token = self.cookie_token()
         if not token:
             return None
@@ -1020,11 +1029,20 @@ class FatiaHandler(SimpleHTTPRequestHandler):
     def handle_login(self, data: Any) -> None:
         username = str(data.get("username", "")).strip()
         password = str(data.get("password", ""))
+        # Dono = password do Authelia (utilizador ou email); Authelia em baixo = a local antiga.
+        # Outros utilizadores registados continuam com a password própria.
+        dono = sso.alias_username(username) == sso.OWNER["username"]
+        estado, ident = sso.check_login(username, password, first_forwarded_for(self.headers, self.client_address[0])) if dono else ("local", None)
         with self.db() as db:
             row = db.execute(
-                "SELECT id, username, password_hash FROM users WHERE username = ?", (username,)
+                "SELECT id, username, password_hash FROM users WHERE username = ?",
+                (sso.alias_username(ident["username"] if ident else username),),
             ).fetchone()
-        if not row or not verify_password(password, row["password_hash"]):
+        if estado == "ok":
+            good = bool(row)
+        else:
+            good = estado in ("down", "local") and bool(row) and verify_password(password, row["password_hash"])
+        if not good:
             self.error_json(401, "Utilizador ou password inválidos")
             return
         token = self.create_session(int(row["id"]))
