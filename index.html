@@ -4285,10 +4285,11 @@ function carregarLogo(e){
   if(!f) return;
   reduzImagem(f,480,d=>{
     if(!d) return alert('Não consegui ler essa imagem.');
-    LOGO=d; drawLogo(); calc(); guardaEstado();
+    LOGO=d; LOGO_REMOVIDO=false; drawLogo(); calc(); guardaEstado();
   });
 }
-function removerLogo(){ LOGO=''; drawLogo(); calc(); guardaEstado(); }
+let LOGO_REMOVIDO=false;
+function removerLogo(){ LOGO_REMOVIDO=true; LOGO=''; drawLogo(); calc(); guardaEstado(); }
 function drawLogo(){
   el('b_logo_v').style.display=LOGO?'block':'none';
   if(LOGO) el('b_logo_v').src=LOGO;
@@ -4521,7 +4522,7 @@ function reporMarca(m){
     el('b_on').checked=!!m.on;
     el('q_on').checked=!!m.qr;
     if(m.nota_on!==undefined) el('f_on').checked=!!m.nota_on;
-    LOGO=m.logo||'';
+    LOGO=m.logo||LOGO;   /* uma marca sem logótipo (orçamento antigo) não apaga o que há */
     if(Array.isArray(m.qrs)) QRS=m.qrs.map(q=>({t:q.t||'',u:q.u||'',img:q.img||''}));
     drawLogo(); drawQRs(); aplicaMarca();
 }
@@ -4536,13 +4537,14 @@ let MARCA_NO_SERVIDOR=null;   /* null = ainda não se leu: não escrever por cim
 async function iniciarMarca(){
   try{
     const d=await apiMemoria('marca');
-    if(d.marca && marcaVazia()){ reporMarca(d.marca); calc(); }
+    if(d.marca && (marcaVazia() || (!LOGO && d.marca.logo))){ reporMarca(d.marca); calc(); }
     MARCA_NO_SERVIDOR=JSON.stringify(d.marca);
     guardaEstado();
   }catch(_){ /* fora de casa ou sem servidor: fica a do navegador */ }
 }
 function guardarMarca(){
   if(MARCA_NO_SERVIDOR===null || marcaVazia()) return;
+  if(!LOGO && !LOGO_REMOVIDO && MARCA_NO_SERVIDOR.includes('"logo":"data:')) return;   /* nunca trocar um logótipo guardado por nada */
   const m=marcaAtual(), j=JSON.stringify(m);
   if(j===MARCA_NO_SERVIDOR) return;
   MARCA_NO_SERVIDOR=j;
@@ -4579,7 +4581,7 @@ function apply(o){
   if(o.pac) PAC_CHK.forEach(i=>{ if(o.pac[i]!==undefined) el(i).checked=!!o.pac[i]; });
   if(o.banda) bandaEscolhida=o.banda;
   if(o.printer!==undefined) el('s_printer').value=o.printer;
-  if(o.marca) reporMarca(o.marca);
+  if(o.marca && Object.keys(o.marca).length) reporMarca(o.marca);
 }
 function exportSettings(){
   const b=new Blob([JSON.stringify(collect(),null,2)],{type:'application/json'});
@@ -4962,7 +4964,7 @@ function abreRegisto(on=true){
 }
 
 /* ============ armazenamento local ============ */
-const VERSAO='1.27.1';
+const VERSAO='1.27.2';
 const store={
   get(k,d){ try{ const v=localStorage.getItem('fatia:'+k); return v?JSON.parse(v):d; }catch(_){ return d; } },
   set(k,v){ try{ localStorage.setItem('fatia:'+k,JSON.stringify(v)); return true; }catch(_){ return false; } },
