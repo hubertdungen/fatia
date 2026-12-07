@@ -603,6 +603,7 @@ button.feito:hover{background:#5fe0a6;color:#06150e}
 .chipf button{background:none;border:none;color:inherit;opacity:.65;cursor:pointer;
   font-size:12px;line-height:1;padding:0 2px;width:auto}
 .chipf button:hover{opacity:1;color:var(--bad)}
+.chipf button.mfswap:hover{color:var(--accent)}
 .chipf .pt{width:8px;height:8px;border-radius:50%;flex:none;box-shadow:0 0 0 1px rgba(0,0,0,.35)}
 .chipf.imprimindo{border-color:rgba(62,207,142,.55);color:var(--good);
   background:rgba(62,207,142,.11)}
@@ -2479,28 +2480,48 @@ function nomesEmUso(){
 }
 
 /* ---- o seletor ---- */
-let FP={q:'',mat:'',stock:false,imp:false,veu:false,reflexo:true,mesa:-1};
+let FP={q:'',mat:'',stock:false,imp:false,veu:false,reflexo:true,mesa:-1,troca:-1};
 const pickerAberto = () => el('filpick') && el('filpick').style.display==='flex';
 /* abrePicker(i) escolhe para a mesa i (junta-lhe o filamento: é assim que se
-   faz uma mesa multicor); sem mesa, escolhe o filamento das Definições */
-function abrePicker(mesa){
+   faz uma mesa multicor); com troca>=0 substitui esse filamento mantendo os
+   gramas; sem mesa, escolhe o filamento das Definições */
+function abrePicker(mesa,troca=-1){
   const p=el('filpick'); if(!p) return;
   FP.mesa=Number.isInteger(mesa)&&mesas[mesa]?mesa:-1;
+  FP.troca=FP.mesa>=0&&Number.isInteger(troca)&&(mesas[FP.mesa][5]||[])[troca]!==undefined?troca:-1;
   const fm=el('fp_mesa');
   fm.style.display=FP.mesa>=0?'':'none';
-  if(FP.mesa>=0) fm.textContent=tr('fpParaMesa',{n:FP.mesa+1+(nomeMesa(FP.mesa)?' · '+nomeMesa(FP.mesa):'')});
+  if(FP.mesa>=0){
+    const nMesa=FP.mesa+1+(nomeMesa(FP.mesa)?' · '+nomeMesa(FP.mesa):'');
+    fm.textContent=FP.troca>=0
+      ? tr('fpTrocarMesa',{n:nMesa,f:(mesas[FP.mesa][5]||[])[FP.troca]})
+      : tr('fpParaMesa',{n:nMesa});
+  }
   p.style.display='flex';
   puxaLexico();
   drawPicker();
   puxaBobina(true);
   setTimeout(()=>{ const q=el('fp_q'); if(q) q.focus(); },40);
 }
-function fechaPicker(){ const p=el('filpick'); if(p) p.style.display='none'; FP.mesa=-1; }
+function fechaPicker(){ const p=el('filpick'); if(p) p.style.display='none'; FP.mesa=-1; FP.troca=-1; }
 function escolhePicker(n){
-  const i=FP.mesa, m=mesas[i];
+  const i=FP.mesa, k=FP.troca, m=mesas[i];
   if(i>=0 && m){
-    const usados=m[5]||[];
-    if(!usados.includes(n)){
+    const usados=[...(m[5]||[])];
+    if(k>=0 && k<usados.length){
+      if(usados[k]!==n){
+        const arr=Array.from({length:usados.length},(_,idx)=>gDado((m[7]||[])[idx]));
+        const j=usados.indexOf(n);
+        if(j>=0){
+          if(arr[k]!==null) arr[j]=Math.round(((arr[j]||0)+arr[k])*100)/100;
+          usados.splice(k,1);
+          arr.splice(k,1);
+        } else {
+          usados[k]=n;
+        }
+        m[5]=usados; m[7]=arr; drawMesas(); calc(); guardaEstado();
+      }
+    } else if(!usados.includes(n)){
       m[7]=[...(m[7]||[]).slice(0,usados.length), null];
       m[5]=[...usados,n]; drawMesas(); calc(); guardaEstado();
     }
@@ -2604,7 +2625,8 @@ function cartaoFil(f,i,escolhido){
 }
 function drawPicker(){
   const cx=el('fp_corpo'); if(!cx) return;
-  const escolhido=FP.mesa>=0?'':el('s_fil_nome').value;
+  const escolhido=FP.troca>=0?((mesas[FP.mesa]?.[5]||[])[FP.troca]||'')
+                 :FP.mesa>=0?'':el('s_fil_nome').value;
   const todos=todosFils();
   const mats=[...new Set(todos.filter(f=>f.bobina&&f.material).map(f=>f.material))].sort();
   /* em destaque e à frente: o mais comum é orçar com o que já está montado */
@@ -3196,12 +3218,15 @@ function drawMesas(){
         const un=document.createElement('i'); un.className='mgu'; un.textContent='g';
         c.appendChild(un);
       }
+      const sw=document.createElement('button'); sw.type='button'; sw.className='mfswap'; sw.textContent='⇄';
+      sw.title=tr('mfTrocarT'); sw.setAttribute('aria-label',tr('mfTrocarT'));
+      sw.addEventListener('click',()=>abrePicker(i,k));
       const x=document.createElement('button'); x.type='button'; x.textContent='×';
       x.title='Tirar este filamento da mesa';
       x.addEventListener('click',()=>{
         mesas[i][7]=(mesas[i][7]||[]).filter((_,j)=>j!==k);
         mesas[i][5]=usados.filter(v=>v!==n); drawMesas(); calc(); guardaEstado(); });
-      c.appendChild(x); fbox.appendChild(c);
+      c.append(sw,x); fbox.appendChild(c);
     });
     if(!usados.length){   /* sem nenhum, a mesa usa o das Definições: diz-se qual */
       const d=document.createElement('span'); d.className='mfdef';
@@ -5030,7 +5055,7 @@ function abreRegisto(on=true){
 }
 
 /* ============ armazenamento local ============ */
-const VERSAO='1.28.0';
+const VERSAO='1.29.0';
 const store={
   get(k,d){ try{ const v=localStorage.getItem('fatia:'+k); return v?JSON.parse(v):d; }catch(_){ return d; } },
   set(k,v){ try{ localStorage.setItem('fatia:'+k,JSON.stringify(v)); return true; }catch(_){ return false; } },
@@ -5210,6 +5235,7 @@ const I18N={
     modHours:'Tempo',
     mfAdd:'＋ Filamento',
     mfAddT:'Junta um filamento a esta mesa — uma vez por cor, numa impressão multicor',
+    mfTrocarT:'Substituir este filamento por outro mantendo os gramas',
     mfDef:'↳ {n} (o das Definições)',
     mcDe:'⧉ Copiar de…',
     mcT:'Copia tudo de uma mesa de cima: peso, tempo, custo, peças, impressora, filamentos e gramas',
@@ -5222,6 +5248,7 @@ const I18N={
     mcPecas:'Peças', mcPecasT:'Peças que saem desta mesa',
     mcConf:'Substituir os dados da mesa {para} pelos da mesa {de}?',
     fpParaMesa:'A juntar à mesa {n} — toca num filamento para o acrescentar.',
+    fpTrocarMesa:'Na mesa {n}, a substituir «{f}» — toca noutro filamento (mantém os gramas).',
     modTools:'Custo de ferramentas',
     modAdd:'+ Adicionar modelo',
     modDelTitle:'Remover modelo',
@@ -5536,6 +5563,7 @@ const I18N={
     modHours:'Time',
     mfAdd:'＋ Filament',
     mfAddT:'Add a filament to this bed — once per colour, for a multicolour print',
+    mfTrocarT:'Replace this filament with another keeping the grams',
     mfDef:'↳ {n} (the one in Settings)',
     mcDe:'⧉ Copy from…',
     mcT:'Copy everything from a plate above: weight, time, cost, parts, printer, filaments and grams',
@@ -5548,6 +5576,7 @@ const I18N={
     mcPecas:'Parts', mcPecasT:'Parts that come off this plate',
     mcConf:'Replace the data of plate {para} with that of plate {de}?',
     fpParaMesa:'Adding to bed {n} — tap a filament to add it.',
+    fpTrocarMesa:'On bed {n}, replacing “{f}” — tap another filament (keeps the grams).',
     modTools:'Tool cost',
     modAdd:'+ Add model',
     modDelTitle:'Remove model',
