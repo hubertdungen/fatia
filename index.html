@@ -59,6 +59,21 @@ button{
 button:hover{border-color:var(--accent);color:var(--accent2)}
 button.primary{background:var(--accent);color:#1a1206;border-color:var(--accent)}
 button.primary:hover{background:var(--accent2)}
+button.verde{background:var(--good);color:#06150e;border-color:var(--good);font-weight:700}
+button.verde:hover{background:#5fe0a6}
+#fr{display:none;position:fixed;inset:0;background:rgba(6,9,13,.86);z-index:220;align-items:center;justify-content:center;padding:20px;overflow:auto}
+#fr .bxbox{max-width:560px}
+.frh{display:flex;justify-content:space-between;align-items:center;padding:14px 18px;border-bottom:1px solid var(--line);font-weight:700}
+.frs{font-size:11px;color:var(--dim);text-transform:uppercase;letter-spacing:.06em;margin:14px 0 6px}
+.frs:first-child{margin-top:0}
+.frc{display:grid;grid-template-columns:1fr auto;gap:2px 10px;align-items:center;border:1px solid var(--line);border-radius:12px;padding:8px 12px;margin-bottom:8px}
+.frc>span{font-size:11.5px;color:var(--dim)}
+.frc>b{font-size:13px;text-align:right;cursor:pointer;padding:3px 8px;border-radius:8px;background:rgba(255,255,255,.05);word-break:break-word;max-width:300px}
+.frc>b:hover{background:rgba(76,217,150,.18)}
+.frc>b.ok{background:var(--good);color:#06150e}
+.frl{font-weight:700;font-size:13px;margin:0 0 6px;grid-column:1/-1}
+.frd{font-size:11px;color:var(--dim);margin-top:8px;line-height:1.5}
+@media print{#fr{display:none!important}}
 button.ghost{background:transparent}
 /* ghost + primary: sem isto o fundo transparente do .ghost ganhava ao laranja do
    .primary (mesma especificidade, vem depois) e ficava texto escuro sobre painel escuro */
@@ -743,6 +758,7 @@ footer a{color:var(--blue);text-decoration:none}
       <button class="ghost" onclick="apagarPreset()" data-i18n-title="tApagarPreset" title="Apagar o preset selecionado">🗑</button>
     </div>
     <button class="primary" onclick="preview()" data-i18n="bOrcamento">👁 Orçamento do cliente</button>
+    <button class="verde" onclick="abreFR()">🧾 Fatura-recibo</button>
     <button class="ghost" onclick="abreMenu()" data-i18n="bMenu">☰ Menu</button>
   </div>
 </header>
@@ -863,6 +879,13 @@ footer a{color:var(--blue);text-decoration:none}
       <button class="feito" style="margin:0" onclick="confirmaImpresso()" data-i18n="impqOk">Registar</button>
       <button class="ghost" onclick="el('bxq').style.display='none'" data-i18n="impqCancelar">Cancelar</button>
     </div>
+  </div>
+</div>
+
+<div id="fr" onclick="if(event.target===this)el('fr').style.display='none'">
+  <div class="bxbox">
+    <div class="frh"><span>🧾 Fatura-recibo · portal das Finanças</span><button class="ghost" onclick="el('fr').style.display='none'">✕</button></div>
+    <div class="bxcorpo" id="fr_corpo"></div>
   </div>
 </div>
 
@@ -4380,6 +4403,7 @@ function buildPrint(x){
     x.pac>0.004 ? x.pacDet : '',
     x.arred<-0.004 ? tr('descArred') : ''
   ].filter(Boolean).join(' · ');
+  FR={rows:rows.map(r=>[r[0],r[1],r[2]]).concat(x.arred>0.004?[['Ajuste','',x.arred]]:[]),descTot,tax,nota:(typeof FO!=='undefined'&&FO)?'Folha '+FO.dia+'-'+FO.seq:''};
   const html=rows.map(r=>`<tr><td><b>${r[0]}</b>${r[1]?`<div class="d">${r[1]}</div>`:''}</td><td>${eur(semImposto(r[2],tax))}</td></tr>`).join('')
     +(descTot>0.004?`<tr class="disc"><td><b>${tr('descLabel')}</b>${descDet?`<div class="d">${descDet}</div>`:''}</td><td>−${eur(semImposto(descTot,tax))}</td></tr>`:'')
     +(x.arred>0.004?`<tr><td><b>Ajuste</b></td><td>${eur(semImposto(x.arred,tax))}</td></tr>`:'');
@@ -4740,7 +4764,49 @@ async function imprimirPDF(){
    cliente tal como saiu. Os clientes nascem aqui sozinhos, pelo nome escrito no
    painel 1, e voltam a ser escolhidos pela lista desse mesmo campo. */
 let REG=null;                      /* {id, em} do separador à vista, depois de registado */
-let REGS=[], CLIS=[];
+let REGS=[], CLIS=[], FR=null;
+/* ============ fatura-recibo: os dados já prontos para o formulário das Finanças ============
+   Cada valor copia-se com um toque. O desconto vai em € por linha (o portal tem o campo
+   «Valor a Descontar»), repartido pelas linhas ao cêntimo, para o total bater certo com o orçamento. */
+const frTxt=h=>new DOMParser().parseFromString(String(h),'text/html').body.textContent.trim();
+const frN=v=>v.toLocaleString('pt-PT',{minimumFractionDigits:2,maximumFractionDigits:2,useGrouping:false});
+function frCopia(b){
+  const t=b.dataset.c, fim=()=>{ b.classList.add('ok'); setTimeout(()=>b.classList.remove('ok'),700); };
+  if(navigator.clipboard&&window.isSecureContext) return navigator.clipboard.writeText(t).then(fim);
+  const a=document.createElement('textarea'); a.value=t; a.style.cssText='position:fixed;opacity:0';
+  document.body.appendChild(a); a.select(); document.execCommand('copy'); a.remove(); fim();
+}
+function frCampo(rot,val){ return `<span>${htmlEsc(rot)}</span><b data-c="${htmlEsc(val)}" onclick="frCopia(this)">${htmlEsc(val)||'—'}</b>`; }
+function abreFR(){
+  if(!FR) calc();
+  const {rows,descTot,tax}=FR, c2=v=>Math.round(v*100)/100;
+  const L=rows.map(r=>({t:frTxt(r[0]),d:frTxt(r[1]),v:c2(semImposto(r[2],tax))})).filter(l=>l.v>0);
+  const bruto=L.reduce((a,l)=>a+l.v,0), dTot=c2(semImposto(descTot,tax));
+  let resto=dTot;
+  L.forEach((l,i)=>{ l.dc=i<L.length-1?Math.floor(dTot*l.v/bruto*100)/100:c2(resto); resto-=l.dc; });
+  /* o subtotal do orçamento é a verdade: uma folga de cêntimos de arredondamento vai para a última linha */
+  const dif=c2(tax.base-(bruto-dTot)); if(L.length&&Math.abs(dif)<=0.03) L[L.length-1].v=c2(L[L.length-1].v+dif);
+  const taxa=tax.active?tax.rate:0;
+  const net=L.reduce((a,l)=>a+l.v-l.dc,0), iva=c2(net*taxa/100);
+  const nome=el('j_cliente').value.trim(), proj=el('j_projeto').value.trim();
+  const cli=CLIS.find(c=>c.nome===nome)||{};
+  const hoje=new Date().toLocaleDateString('sv-SE');
+  let h=`<div class="frs">Adquirente</div><div class="frc">${frCampo('Nome',nome)}${frCampo('NIF',cli.nif||'')}</div>`
+    +`<div class="frc">${frCampo('Data da operação',hoje)}${frCampo('Observações',[FR.nota,proj].filter(Boolean).join(' · '))}</div>`;
+  L.forEach((l,i)=>{
+    h+=`<div class="frs">Linha ${i+1} · «Adicionar Produto, Serviço ou Outros»</div><div class="frc">`
+      +frCampo('Tipo','Serviço')+frCampo('Tipo Ref.','Outro')+frCampo('Referência',FR.nota)
+      +frCampo('Descrição',l.d?l.t+' · '+l.d:l.t)+frCampo('Quantidade','1,000')+frCampo('Unidade','Unidade')
+      +frCampo('Preço Unitário s/IVA',frN(l.v))
+      +(l.dc>0?frCampo('Valor a Descontar (€)',frN(l.dc))+frCampo('ou Taxa de Desconto Comercial (%)',frN(l.dc/l.v*100)):'')
+      +(taxa>0?frCampo('Taxa IVA',pct(taxa)+'%'):`<span>Taxa IVA</span><b style="cursor:default">Isento — escolhe o motivo</b>`)
+      +'</div>';
+  });
+  h+=`<div class="frs">Para conferir no fim</div><div class="frc">`
+    +frCampo('Total sem IVA',frN(net))+frCampo('IVA '+pct(taxa)+'%',frN(iva))+frCampo('Total a pagar',frN(net+iva))+'</div>'
+    +`<div class="frd">Toca num valor para o copiar. O desconto vai em € por linha para o total bater ao cêntimo com o orçamento (${eur(tax.total)}).${nome&&!cli.nif?' Sem NIF guardado para este cliente: junta-o em Registo e clientes.':''}</div>`;
+  el('fr_corpo').innerHTML=h; el('fr').style.display='flex';
+}
 const dataReg = t => new Date(t*1000).toLocaleDateString('pt-PT',{day:'2-digit',month:'2-digit',year:'numeric'});
 async function apiReg(caminho, corpo){
   const r=await fetch('/api/'+caminho, corpo?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(corpo)}:{});
@@ -4964,7 +5030,7 @@ function abreRegisto(on=true){
 }
 
 /* ============ armazenamento local ============ */
-const VERSAO='1.27.2';
+const VERSAO='1.28.0';
 const store={
   get(k,d){ try{ const v=localStorage.getItem('fatia:'+k); return v?JSON.parse(v):d; }catch(_){ return d; } },
   set(k,v){ try{ localStorage.setItem('fatia:'+k,JSON.stringify(v)); return true; }catch(_){ return false; } },
