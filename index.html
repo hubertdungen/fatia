@@ -1072,9 +1072,9 @@ footer a{color:var(--blue);text-decoration:none}
 
     <h3 data-bloco="pos"><span>🎨 Pós-processamento</span></h3>
     <div class="row r3">
-      <div><label>Trab. manual</label><div class="suffix"><input type="number" id="j_manual" value="2" min="0" step="1"><i>min</i></div></div>
-      <div><label>Polimento</label><div class="suffix"><input type="number" id="j_pol" value="0" min="0" step="1"><i>min</i></div></div>
-      <div><label>Pintura</label><div class="suffix"><input type="number" id="j_pint" value="0" min="0" step="1"><i>min</i></div></div>
+      <div><label>Trab. manual</label><div class="suffix"><input type="text" id="j_manual" value="0h02" placeholder="0h00" inputmode="text" class="hm-in"></div></div>
+      <div><label>Polimento</label><div class="suffix"><input type="text" id="j_pol" value="0h00" placeholder="0h00" inputmode="text" class="hm-in"></div></div>
+      <div><label>Pintura</label><div class="suffix"><input type="text" id="j_pint" value="0h00" placeholder="0h00" inputmode="text" class="hm-in"></div></div>
     </div>
 
     <div class="row r2" style="margin-top:8px">
@@ -3088,6 +3088,8 @@ function parseT(v){
   if(m) return parseFloat(m[1])*60+(parseFloat(m[2])||0);
   return parseFloat(v)||0;
 }
+const hmIn = min => { min=Math.round(min||0); return Math.floor(min/60)+'h'+String(min%60).padStart(2,'0'); };
+document.addEventListener('change',e=>{ if(e.target.classList&&e.target.classList.contains('hm-in')){ e.target.value=hmIn(parseT(e.target.value)); } });
 const hm = min => Math.floor(min/60)+'h'+String(Math.round(min%60)).padStart(2,'0')+'m';
 
 function cell(val,attrs,cls){
@@ -3718,7 +3720,7 @@ function calc(){
         ? `<div><span>${filsEmUso.length} filamentos neste trabalho</span><b>${filsEmUso.map(htmlEsc).join(' · ')}</b></div>`
         : '');
 
-  const minM=bPos?num('j_manual'):0, minP=bPos?num('j_pol'):0, minT=bPos?num('j_pint'):0;
+  const minM=bPos?parseT(el('j_manual').value):0, minP=bPos?parseT(el('j_pol').value):0, minT=bPos?parseT(el('j_pint').value):0;
 
   /* preço ao cliente — cada rubrica com a sua margem parcial */
   /* Regra de três: se o tempo final (desvio típico ou retificação) difere da soma das mesas,
@@ -3857,7 +3859,7 @@ function calc(){
     ['Impressão — '+hm(mTot)+(taxaMaq>0?' @ '+taxaMaq.toFixed(2).replace('.',',')+' €/h':''), pImp, false, semImp],
     ['Base — '+pecas+' peça(s)'+(num('s_base_mesa')>0?' + '+nMesas+' mesa(s)':''), pBase, false, semImp],
     ['Preparação — '+nMesas+' mesa(s) × '+prepMin+' min', pPrep, prepMin===0, semImp],
-    ['Trabalho manual — '+minM+' min', pMan, minM===0, !bPos],
+    ['Trabalho manual — '+hm(minM), pMan, minM===0, !bPos],
     ['Polimento — '+minP+' min', pPol, minP===0, !bPos],
     ['Pintura — '+minT+' min', pPin, minT===0, !bPos],
     ['Margem de lucro '+num('s_margem')+'%', pMarg, false, semImp],
@@ -4648,7 +4650,8 @@ function resetJob(){
   BLOCOS={mod:true, imp:true, pos:true}; aplicaBlocos();
   mesas=[[0,'','',el('s_printer').value||'',true,[],1,[]]]; drawMesas();
   MODELOS=[]; drawModelos();
-  ['j_manual','j_pol','j_pint','j_desc','j_promo','j_km','j_km_tempo'].forEach(i=>el(i).value=0);
+  ['j_manual','j_pol','j_pint'].forEach(i=>el(i).value='0h00');
+  ['j_desc','j_promo','j_km','j_km_tempo'].forEach(i=>el(i).value=0);
   ['r_g','r_t','r_e'].forEach(i=>el(i).value=''); el('r_usar').checked=true;
   el('j_pacote').checked=true;
   REG=null; FO=null;
@@ -4682,6 +4685,7 @@ function jobSnapshot(){
 function jobRepor(j){
   if(!j) return;
   J_VAL.forEach(i=>{ if(j[i]!==undefined) el(i).value=j[i]; });
+  ['j_manual','j_pol','j_pint'].forEach(i=>el(i).value=hmIn(parseT(el(i).value)));  /* gravados antigos vinham em minutos */
   J_CHK.forEach(i=>{ if(j[i]!==undefined) el(i).checked=j[i]; });
   mesas=(Array.isArray(j.mesas)&&j.mesas.length)
     ? j.mesas.map(normMesa)
@@ -5055,7 +5059,7 @@ function abreRegisto(on=true){
 }
 
 /* ============ armazenamento local ============ */
-const VERSAO='1.29.0';
+const VERSAO='1.29.1';
 const store={
   get(k,d){ try{ const v=localStorage.getItem('fatia:'+k); return v?JSON.parse(v):d; }catch(_){ return d; } },
   set(k,v){ try{ localStorage.setItem('fatia:'+k,JSON.stringify(v)); return true; }catch(_){ return false; } },
