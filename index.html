@@ -3323,6 +3323,39 @@ function impInfo(nome){
 /* custo por hora de impressão dessa máquina: amortização + eletricidade (máquina + PC) */
 const horaImp=(info,kwh)=> info.p/Math.max(info.h,1)+(info.kw+num('s_pc_kw'))*kwh;
 
+/* Acima disto, um custo por hora é quase sempre um campo errado: vida útil vazia (conta como 1 h),
+   consumo em W em vez de kW (100 W × 0,24 €/kWh já passa), ou o kWh escrito por MWh.
+   Nenhuma impressora de secretária nem ferramenta de acabamento lá chega. */
+const HORA_ABSURDA=20;
+/* qual das duas parcelas faz a hora: amortização (preço ÷ vida útil) ou eletricidade (kW × €/kWh) */
+function causaHora(preco,vida,kw,kwh){
+  if(preco/Math.max(vida,1) >= kw*kwh)
+    return tr('horaCausaAmort',{preco:eur(preco), vida:vida>=1?pct(vida)+' h':tr('horaVidaVazia')});
+  return tr('horaCausaLuz',{kw:pct(kw), kwh:(isFinite(kwh)?kwh:0).toLocaleString('pt-PT',{maximumFractionDigits:4})+' €'});
+}
+/* avisa das horas de custo que não podem ser reais — senão o custo real (e o "prejuízo")
+   saem errados sem se perceber porquê */
+function avisoHoras(kwh,hManualReal,det){
+  const linha=(t,secao)=>`<div class="warn">⚠️ ${t} ${tr(SIMPLES?'horaOndeSimples':'horaOnde',{s:secao})}</div>`;
+  const out=[];
+  if(hManualReal>HORA_ABSURDA)
+    out.push(linha(tr('avisoHoraPos',{v:eur(hManualReal)})+' '
+      +causaHora(num('s_fer_preco'),num('s_fer_vida'),num('s_pc_kw2')+num('s_fer_kw'),kwh), '«Ferramentas e tintas»'));
+  const tinta=num('s_tinta_l')/1000*num('s_tinta_ml');
+  if(tinta>HORA_ABSURDA)
+    out.push(linha(tr('avisoHoraPint',{v:eur(tinta)})+' '
+      +tr('horaCausaTinta',{l:eur(num('s_tinta_l')), ml:pct(num('s_tinta_ml'))}), '«Ferramentas e tintas»'));
+  /* cada impressora uma vez só, mesmo que imprima várias mesas */
+  const vistas=new Set();
+  det.forEach(m=>{
+    if(vistas.has(m.imp.n) || !(m.hImp>HORA_ABSURDA)) return;
+    vistas.add(m.imp.n);
+    out.push(linha(tr('avisoHoraImp',{n:htmlEsc(m.imp.n), v:eur(m.hImp)})+' '
+      +causaHora(m.imp.p,m.imp.h,m.imp.kw+num('s_pc_kw'),kwh), '«Impressora + PC»'));
+  });
+  return out.join('');
+}
+
 /* junta as mesas por máquina, somando tempo e guardando que mesas lhe pertencem */
 function agrupaMaquinas(lista){
   const out=[];
@@ -3928,7 +3961,8 @@ function calc(){
     ? `<div class="warn">⚠️ Este orçamento dá prejuízo de ${eur(-lucro)}.</div>`
     : marg<mMin
     ? `<div class="warn">⚠️ Margem de ${marg.toFixed(1)}% — abaixo do teu mínimo de ${mMin}%. Sobe a margem final ou reduz o desconto.</div>`
-    : (dias>90 ? `<div class="warn">⚠️ Definições sem revisão há <b>${dias} dias</b>. Confirma o preço do filamento antes de enviar.</div>` : ''));
+    : (dias>90 ? `<div class="warn">⚠️ Definições sem revisão há <b>${dias} dias</b>. Confirma o preço do filamento antes de enviar.</div>` : ''))
+    + avisoHoras(kwh,hManualReal,det);   /* logo a seguir ao prejuízo: muitas vezes é a explicação dele */
 
   /* a régua horária é do tempo de máquina: modelação e acabamento saem de fora */
   LAST={pMat,pImp,pBase,pPrep,pAcab,pMod,pMarg,pPrint,desc,promo,pPac,arred,pPortes,total,tax,hTot,pecas,
@@ -5059,7 +5093,7 @@ function abreRegisto(on=true){
 }
 
 /* ============ armazenamento local ============ */
-const VERSAO='1.29.1';
+const VERSAO='1.30.0';
 const store={
   get(k,d){ try{ const v=localStorage.getItem('fatia:'+k); return v?JSON.parse(v):d; }catch(_){ return d; } },
   set(k,v){ try{ localStorage.setItem('fatia:'+k,JSON.stringify(v)); return true; }catch(_){ return false; } },
@@ -5184,6 +5218,15 @@ const I18N={
     fpUltimo:'Tem de sobrar pelo menos um filamento.',
     fpFaltaTitulo:'Não tens filamento que chegue para este trabalho:',
     fpFaltaLinha:'precisa de {precisa}, tens {tem} em casa — faltam {falta}.',
+    avisoHoraPos:'A hora de pós-processamento está a custar-te <b>{v}/h</b> — não parece real.',
+    avisoHoraPint:'A tinta está a juntar <b>{v}/h</b> à hora de pintura — não parece real.',
+    avisoHoraImp:'A hora de impressão da <b>{n}</b> está a custar-te <b>{v}/h</b> — não parece real.',
+    horaCausaAmort:'A maior parte vem de <b>preço ÷ vida útil</b>: {preco} ÷ {vida}.',
+    horaVidaVazia:'1 h (a vida útil está vazia ou abaixo de 1 h)',
+    horaCausaLuz:'A maior parte vem da <b>eletricidade</b>: {kw} kW × {kwh}/kWh. O consumo vai em kW (0,10 e não 100); confirma também o €/kWh em «Eletricidade».',
+    horaCausaTinta:'Vem de {l}/L × {ml} ml/h.',
+    horaOnde:'Corrige em <b>{s}</b>.',
+    horaOndeSimples:'Corrige em <b>{s}</b>, no Modo completo.',
     bobResumo:'{f} filamentos · {b} bobines · {kg} em casa',
     bobSemDados:'Bobina ligado',
     bobOffline:'Sem ligação ao Bobina — última leitura {quando}',
@@ -5512,6 +5555,15 @@ const I18N={
     fpUltimo:'At least one filament has to remain.',
     fpFaltaTitulo:'You do not have enough filament for this job:',
     fpFaltaLinha:'needs {precisa}, you have {tem} at home — {falta} short.',
+    avisoHoraPos:'An hour of post-processing is costing you <b>{v}/h</b> — that does not look real.',
+    avisoHoraPint:'Paint is adding <b>{v}/h</b> to an hour of painting — that does not look real.',
+    avisoHoraImp:'An hour of printing on the <b>{n}</b> is costing you <b>{v}/h</b> — that does not look real.',
+    horaCausaAmort:'Most of it is <b>price ÷ service life</b>: {preco} ÷ {vida}.',
+    horaVidaVazia:'1 h (the service life is empty or under 1 h)',
+    horaCausaLuz:'Most of it is <b>electricity</b>: {kw} kW × {kwh}/kWh. Power goes in kW (0.10, not 100); also check the €/kWh under «Eletricidade».',
+    horaCausaTinta:'It comes from {l}/L × {ml} ml/h.',
+    horaOnde:'Fix it under <b>{s}</b>.',
+    horaOndeSimples:'Fix it under <b>{s}</b>, in Full mode.',
     bobResumo:'{f} filaments · {b} spools · {kg} at home',
     bobSemDados:'Bobina connected',
     bobOffline:'No link to Bobina — last read {quando}',
