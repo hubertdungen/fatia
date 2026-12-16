@@ -5093,7 +5093,7 @@ function abreRegisto(on=true){
 }
 
 /* ============ armazenamento local ============ */
-const VERSAO='1.30.0';
+const VERSAO='1.30.1';
 const store={
   get(k,d){ try{ const v=localStorage.getItem('fatia:'+k); return v?JSON.parse(v):d; }catch(_){ return d; } },
   set(k,v){ try{ localStorage.setItem('fatia:'+k,JSON.stringify(v)); return true; }catch(_){ return false; } },
@@ -6277,6 +6277,20 @@ if('serviceWorker' in navigator && location.protocol.startsWith('http')){
 }
 
 /* ============ arranque ============ */
+/* Ao voltar à página (Retroceder, separador descartado e recarregado, sessão reposta) o navegador
+   repõe os campos sem nome pela ordem em que aparecem, por cima do que a Fatia acabou de repor.
+   Se entretanto mudou o número de campos antes deles — cada mesa tem 3 números — tudo o que vem
+   depois escorrega: o preço da impressora cai no PC, a vida útil nas ferramentas, e o custo real
+   dispara. A Fatia guarda e repõe tudo sozinha, por isso o navegador fica de fora (os campos de
+   login trazem o seu próprio autocomplete e ficam como estão). */
+const semReposicao = c => { if(!c.hasAttribute('autocomplete')) c.setAttribute('autocomplete','off'); };
+document.querySelectorAll('input,select,textarea').forEach(semReposicao);
+new MutationObserver(ms=>ms.forEach(m=>m.addedNodes.forEach(n=>{
+  if(n.nodeType!==1) return;
+  if(n.matches('input,select,textarea')) semReposicao(n);
+  n.querySelectorAll('input,select,textarea').forEach(semReposicao);
+}))).observe(document.body,{childList:true,subtree:true});
+
 drawFils(false); drawModelos();
 S_NUM.forEach(k=>el('s_'+k).value=DEF[k]);
 el('s_auto_kwh').checked=DEF.auto_kwh;
