@@ -199,12 +199,12 @@ td input{padding:6px 8px;font-size:13px}
 .hintpop.pesq .tipbox::before{left:auto;right:4px}
 @media (prefers-reduced-motion: reduce){.hintpop .tipbox{transition:none}}
 @media(max-width:560px){.hintpop .tipbox{left:-6px;width:calc(100vw - 44px)}}
-.tierbtns{display:flex;gap:6px;margin-top:6px}
+.tierbtns{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
 .pacchk{display:flex;flex-wrap:wrap;gap:0 12px}
 .promoalvo{display:flex;gap:6px;margin-top:6px}
 .promoalvo .suffix{flex:1}
 .promoalvo button{padding:5px 10px;font-size:12px}
-.tierbtns button{padding:5px 8px;font-size:11px;flex:1}
+.tierbtns button{padding:5px 8px;font-size:11px}
 .tierbtns button.on{background:var(--accent);color:#1a1206;border-color:var(--accent)}
 details summary{cursor:pointer;list-style:none;color:var(--dim);font-size:12px;padding:6px 0}
 details summary::-webkit-details-marker{display:none}
@@ -5134,7 +5134,7 @@ function abreRegisto(on=true){
 }
 
 /* ============ armazenamento local ============ */
-const VERSAO='1.31.0';
+const VERSAO='1.31.1';
 const store={
   get(k,d){ try{ const v=localStorage.getItem('fatia:'+k); return v?JSON.parse(v):d; }catch(_){ return d; } },
   set(k,v){ try{ localStorage.setItem('fatia:'+k,JSON.stringify(v)); return true; }catch(_){ return false; } },
