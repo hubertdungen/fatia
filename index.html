@@ -1357,8 +1357,10 @@ footer a{color:var(--blue);text-decoration:none}
       <div><label data-i18n="modHmes">Horas de modelação por mês (estimativa)</label>
         <div class="suffix"><input type="number" id="s_mod_hmes" step="1" min="0"><i>h</i></div></div>
       <div><label data-i18n="modTaxa">Câmbio do dólar</label>
-        <div class="suffix"><input type="number" id="s_usd_eur" step="0.01" min="0"><i>€/$</i></div></div>
+        <div class="suffix"><input type="number" id="s_usd_eur" step="0.0001" min="0"><i>€/$</i></div></div>
     </div>
+    <label class="toggle"><input type="checkbox" id="s_auto_usd"> <span data-i18n="usdAuto">Câmbio do dólar automático (Banco Central Europeu)</span></label>
+    <div class="hint viva tierlido" id="s_usd_lido"></div>
     <div class="hint viva tierlido" id="s_mod_lido"></div>
     <div class="hint" data-i18n-html="modFerHint">O <b>custo de ferramentas</b> de cada modelo e a assinatura rateada por hora entram na linha
       «Modelação 3D» do orçamento, já com a margem acima. O cliente vê só essa linha. Com assinatura a 0 € ou sem horas por mês, não há rateio.
@@ -1585,7 +1587,7 @@ function preview(on=true){
 /* ============ valores iniciais ============ */
 const DEF = {
   data:'2026-08-11', fil_nome:'PLA+ Reprap',
-  kwh:0.2377, kwh_add:0.078, iva:23, auto_kwh:false,
+  kwh:0.2377, kwh_add:0.078, iva:23, auto_kwh:false, auto_usd:true,
   tax_rate:23, tax_on:true, tax_nome:'IVA', tax_preset:'PT_23',
   fil_kg:17.56, fil_portes:3.50, desp:1.25, mmat:3.50, modh:35,
   imp_preco:250, imp_vida:5000, imp_kw:0.12, pc_kw:0.08, pc_kw2:0.15,
@@ -3581,6 +3583,41 @@ function toggleAuto(){
   else { el('live').innerHTML='<span class="st">Modo manual — liga o automático se tiveres tarifa indexada.</span>'; calc(); }
 }
 
+/* ============ câmbio do dólar automático ============
+   Taxa de referência do Banco Central Europeu, servida pela Frankfurter com CORS aberto:
+   o browser pede-a diretamente, sem passar pelo servidor do Fatia. O BCE publica uma por
+   dia útil, por isso uma leitura chega para 12 horas. Sem rede fica a última lida. */
+const USD_URL='https://api.frankfurter.dev/v1/latest?base=USD&symbols=EUR';
+const USD_TTL=12*3600*1000;
+let usdPedido=null, usdFalhou=false;
+function mostraUsd(){
+  const c=store.get('cambio_usd',null);
+  el('s_usd_lido').textContent = !el('s_auto_usd').checked ? ''
+    : usdFalhou ? tr('usdFalhou')
+    : c ? tr('usdLido',{v:c.v.toLocaleString('pt-PT',{minimumFractionDigits:4}), d:c.data.split('-').reverse().join('/')}) : '';
+}
+function puxaUsd(){
+  const c=store.get('cambio_usd',null);
+  if(c) el('s_usd_eur').value=c.v;
+  if(c && Date.now()-c.em<USD_TTL){ usdFalhou=false; mostraUsd(); return Promise.resolve(); }
+  return usdPedido = usdPedido || (async()=>{
+    try{
+      const r=await fetch(USD_URL,{cache:'no-store',signal:AbortSignal.timeout(8000)});
+      const d=await r.json(), v=d.rates.EUR;
+      if(!(v>0.2 && v<5)) throw new Error('câmbio fora do normal');
+      store.set('cambio_usd',{v:+v.toFixed(4), data:d.date, em:Date.now()});
+      usdFalhou=false;
+      if(el('s_auto_usd').checked) el('s_usd_eur').value=v.toFixed(4);
+    }catch(_){ usdFalhou=true; }
+    usdPedido=null; mostraUsd();
+  })();
+}
+function toggleUsd(){
+  const on=el('s_auto_usd').checked;
+  el('s_usd_eur').disabled=on;
+  if(on) puxaUsd(); else mostraUsd();
+}
+
 /* ============ DESCONTO DE PACOTE ============
    Quem pede mais do que um serviço (modelação + impressão, por exemplo) leva um
    desconto por isso. Quais contam, quantos são precisos e sobre que serviços
@@ -3980,6 +4017,7 @@ function calc(){
 
   /* só no painel: a decomposição que o orçamento do cliente nunca mostra */
   const rat=rateioMod();
+  mostraUsd();
   el('s_mod_lido').textContent = rat>0 ? tr('modRatLido',{v:eur(rat)}) : '';
   el('d_mod').innerHTML = pMod>0.004
     ? `<div><span>${MODELOS.length} modelo(s) · ${hm(minMod)} de modelação</span><b>${eur(pMod)}</b></div>`
@@ -4580,7 +4618,7 @@ function buildPrint(x){
 
 /* ============ guardar / carregar ============ */
 function collect(){
-  const o={portes,mesas,hist,banda:bandaEscolhida,printer:el('s_printer').value,auto_kwh:el('s_auto_kwh').checked,
+  const o={portes,mesas,hist,banda:bandaEscolhida,printer:el('s_printer').value,auto_kwh:el('s_auto_kwh').checked,auto_usd:el('s_auto_usd').checked,
            tax_on:el('s_tax_on').checked,tax_preset:el('s_tax_preset').value,tax_nome:el('s_tax_nome').value,
            tax_modo:el('s_tax_modo').value,tax_arred:el('s_tax_arred').value};
   S_NUM.forEach(k=>o[k]=el('s_'+k).value);
@@ -4647,6 +4685,8 @@ function apply(o){
   S_NUM.forEach(k=>{ if(o[k]!==undefined) el('s_'+k).value=o[k]; });
   if(!filInfo(el('s_fil_nome').value) && FILS.length) el('s_fil_nome').value=FILS[0].n;
   if(o.auto_kwh!==undefined){ el('s_auto_kwh').checked=!!o.auto_kwh; toggleAuto(); }
+  if(o.auto_usd!==undefined) el('s_auto_usd').checked=!!o.auto_usd;
+  toggleUsd();   /* o valor gravado pode ter meses: com o automático ligado, manda o do dia */
   if(o.tax_on!==undefined) el('s_tax_on').checked=!!o.tax_on;
   if(o.tax_preset!==undefined) el('s_tax_preset').value=o.tax_preset;
   if(o.tax_modo!==undefined) el('s_tax_modo').value=o.tax_modo;
@@ -4954,6 +4994,7 @@ async function calculaCcl(id){
   el('ccl_erro').textContent=''; el('ccl_res').textContent=tr('cclCarrega');
   try{
     const d=await apiReg('custo-claude?sessao='+encodeURIComponent(id));
+    if(el('s_auto_usd').checked) await puxaUsd();
     CCL.eur=Math.round(d.usd*num('s_usd_eur')*100)/100;
     el('ccl_res').innerHTML=tr('cclRes',{tok:d.tokens.toLocaleString('pt-PT'), usd:d.usd.toFixed(2).replace('.',','), eur:eur(CCL.eur)})
       + (d.sem_preco.length?'<br>'+htmlEsc(tr('cclSemPreco',{m:d.sem_preco.join(', ')})):'');
@@ -5093,7 +5134,7 @@ function abreRegisto(on=true){
 }
 
 /* ============ armazenamento local ============ */
-const VERSAO='1.30.1';
+const VERSAO='1.31.0';
 const store={
   get(k,d){ try{ const v=localStorage.getItem('fatia:'+k); return v?JSON.parse(v):d; }catch(_){ return d; } },
   set(k,v){ try{ localStorage.setItem('fatia:'+k,JSON.stringify(v)); return true; }catch(_){ return false; } },
@@ -5310,6 +5351,9 @@ const I18N={
     modAssin:'Assinatura mensal de ferramentas',
     modHmes:'Horas de modelação por mês (estimativa)',
     modTaxa:'Câmbio do dólar',
+    usdAuto:'Câmbio do dólar automático (Banco Central Europeu)',
+    usdLido:'1 $ = {v} € — taxa do BCE de {d}.',
+    usdFalhou:'⚠️ Não deu para ler o câmbio de hoje. Fica o último valor.',
     modFerHint:'O <b>custo de ferramentas</b> de cada modelo e a assinatura rateada por hora entram na linha «Modelação 3D» do orçamento, já com a margem acima. O cliente vê só essa linha. Com assinatura a 0 € ou sem horas por mês, não há rateio. O câmbio converte em euros o custo importado das sessões, que vem em dólares.',
     modRatLido:'Rateio: {v} por hora de modelação, somado a cada modelo.',
     modImport:'Importar o custo de uma sessão',
@@ -5647,6 +5691,9 @@ const I18N={
     modAssin:'Monthly tool subscription',
     modHmes:'Modelling hours per month (estimate)',
     modTaxa:'Dollar exchange rate',
+    usdAuto:'Automatic dollar exchange rate (European Central Bank)',
+    usdLido:'$1 = €{v} — ECB rate of {d}.',
+    usdFalhou:'⚠️ Could not read today\'s exchange rate. Keeping the last value.',
     modFerHint:'Each model\'s <b>tool cost</b> and the subscription spread per hour go into the «3D modelling» line of the quote, with the margin above. The client only sees that line. With the subscription at 0 € or no hours per month, nothing is spread. The exchange rate turns the imported session cost, in dollars, into euros.',
     modRatLido:'Spread: {v} per modelling hour, added to each model.',
     modImport:'Import the cost of a session',
@@ -6294,6 +6341,7 @@ new MutationObserver(ms=>ms.forEach(m=>m.addedNodes.forEach(n=>{
 drawFils(false); drawModelos();
 S_NUM.forEach(k=>el('s_'+k).value=DEF[k]);
 el('s_auto_kwh').checked=DEF.auto_kwh;
+el('s_auto_usd').checked=DEF.auto_usd;
 drawTaxPresets();
 el('s_tax_preset').value=DEF.tax_preset;
 el('s_tax_nome').value=DEF.tax_nome;
@@ -6321,6 +6369,7 @@ el('j_mostrar_mod').addEventListener('change',calc);
 document.querySelectorAll('input:not(#filpick input):not(#reg input):not(#ccl input),select:not(#filpick select):not(#reg select)')
   .forEach(i=>i.addEventListener('input',calc));
 el('s_auto_kwh').addEventListener('change',toggleAuto);
+el('s_auto_usd').addEventListener('change',toggleUsd);
 ['s_iva','s_kwh_add'].forEach(i=>el(i).addEventListener('input',applySpot));
 /* j_pecas é derivado das mesas: quem mexe no escalão de desconto é mudaPecas() */
 document.querySelectorAll('input:not(#filpick input):not(#reg input):not(#ccl input),select:not(#filpick select):not(#reg select)').forEach(i=>{
@@ -6330,7 +6379,7 @@ ligaPicker();
 ligaBobina();
 ligaGiro();
 const ultimo=store.get('ultimo',null);
-if(ultimo){ try{ repor(ultimo); }catch(_){ calc(); } } else calc();
+if(ultimo){ try{ repor(ultimo); }catch(_){ calc(); } } else { toggleUsd(); calc(); }
 drawAbas();
 aplicarIdioma();
 ligaInfoPopups();
