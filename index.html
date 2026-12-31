@@ -4657,13 +4657,15 @@ const marcaAtual = () => ({on:el('b_on').checked, qr:el('q_on').checked, nota_on
   logo:LOGO, qrs:QRS.map(q=>({...q})), ...Object.fromEntries(B_TXT.map(k=>[k,el('b_'+k).value]))});
 const marcaVazia = () => !LOGO && ['nome','slogan','nif','contacto','morada','site'].every(k=>!el('b_'+k).value.trim());
 let MARCA_NO_SERVIDOR=null;   /* null = ainda não se leu: não escrever por cima */
+let MARCA_BLOQUEADA=false;   /* o servidor respondeu mas não entregou a marca: fora de casa e sem sessão */
 async function iniciarMarca(){
   try{
     const d=await apiMemoria('marca');
+    MARCA_BLOQUEADA=false;
     if(d.marca && (marcaVazia() || (!LOGO && d.marca.logo))){ reporMarca(d.marca); calc(); }
     MARCA_NO_SERVIDOR=JSON.stringify(d.marca);
     guardaEstado();
-  }catch(_){ /* fora de casa ou sem servidor: fica a do navegador */ }
+  }catch(_){ MARCA_BLOQUEADA=MEM.online; /* fica a do navegador */ }
 }
 function guardarMarca(){
   if(MARCA_NO_SERVIDOR===null || marcaVazia()) return;
@@ -4853,6 +4855,8 @@ async function numeroFolha(){
 }
 async function imprimirPDF(){
   const pr=el('printable');
+  /* antes de gastar um número de folha: não deixar sair um orçamento sem logótipo às cegas */
+  if(!pr.dataset.guardado && !LOGO && MARCA_BLOQUEADA && !confirm(tr('semLogo'))){ preview(false); mostrarMemoria(); return; }
   /* um orçamento do registo já tem folha: imprime-se tal como saiu */
   if(!pr.dataset.guardado){ await numeroFolha(); calc(); }
   const antes=document.title;
@@ -5134,7 +5138,7 @@ function abreRegisto(on=true){
 }
 
 /* ============ armazenamento local ============ */
-const VERSAO='1.31.1';
+const VERSAO='1.31.2';
 const store={
   get(k,d){ try{ const v=localStorage.getItem('fatia:'+k); return v?JSON.parse(v):d; }catch(_){ return d; } },
   set(k,v){ try{ localStorage.setItem('fatia:'+k,JSON.stringify(v)); return true; }catch(_){ return false; } },
@@ -5385,6 +5389,7 @@ const I18N={
     memLogin:'Entrar',
     memCreate:'Criar utilizador',
     memLogout:'Sair',
+    semLogo:'Este aparelho não tem o logótipo e não o consegue ir buscar sem sessão.\n\nOK = imprimir sem logótipo\nCancelar = entrar em Memória para o ir buscar',
     memSaveNow:'Guardar agora',
     memLoad:'Carregar',
     memClose:'Fechar',
@@ -5725,6 +5730,7 @@ const I18N={
     memLogin:'Log in',
     memCreate:'Create user',
     memLogout:'Log out',
+    semLogo:'This device has no logo and cannot fetch it without signing in.\n\nOK = print without logo\nCancel = sign in under Memory to fetch it',
     memSaveNow:'Save now',
     memLoad:'Load',
     memClose:'Close',
@@ -6072,6 +6078,7 @@ async function entrarMemoria(){
     MEM.user=data.user.username; el('mem_pass').value='';
     const carregou=await carregarMemoriaRemota(true);
     if(!carregou) await guardarMemoriaRemota(false);
+    await iniciarMarca();
     estadoMemoria(tr('memSessionStarted',{user:MEM.user}));
   }catch(e){ estadoMemoria(e.message); }
 }

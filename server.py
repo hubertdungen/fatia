@@ -746,8 +746,8 @@ class FatiaHandler(SimpleHTTPRequestHandler):
             self.write_json(status, payload)
             return
         if path == "/api/marca":
-            if not self.de_casa():
-                self.error_json(403, "A marca só se consulta da rede de casa")
+            if not self.pode_marca():
+                self.error_json(403, "A marca só se consulta da rede de casa ou com a tua sessão")
                 return
             with self.db() as db:
                 row = db.execute("SELECT json FROM marca WHERE id = 1").fetchone()
@@ -894,8 +894,8 @@ class FatiaHandler(SimpleHTTPRequestHandler):
             self.write_json(status, payload)
             return
         if path == "/api/marca":
-            if not self.de_casa():
-                self.error_json(403, "A marca só se escreve da rede de casa")
+            if not self.pode_marca():
+                self.error_json(403, "A marca só se escreve da rede de casa ou com a tua sessão")
                 return
             marca = data.get("marca") if isinstance(data, dict) else None
             if not isinstance(marca, dict):
@@ -919,6 +919,13 @@ class FatiaHandler(SimpleHTTPRequestHandler):
     def de_casa(self) -> bool:
         return is_lan_or_mesh(first_forwarded_for(self.headers, self.client_address[0])) \
             and not marked_public(self.headers)
+
+    def pode_marca(self) -> bool:
+        """A marca (logótipo e contactos) sai para a rede de casa e, de fora, só para o dono com sessão."""
+        if self.de_casa():
+            return True
+        user = self.current_user()
+        return bool(user) and user["username"] == sso.OWNER["username"]
 
     def handle_registo(self, path: str, d: dict[str, Any]) -> None:
         with self.db() as db:
