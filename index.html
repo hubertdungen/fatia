@@ -4657,13 +4657,17 @@ const marcaAtual = () => ({on:el('b_on').checked, qr:el('q_on').checked, nota_on
   logo:LOGO, qrs:QRS.map(q=>({...q})), ...Object.fromEntries(B_TXT.map(k=>[k,el('b_'+k).value]))});
 const marcaVazia = () => !LOGO && ['nome','slogan','nif','contacto','morada','site'].every(k=>!el('b_'+k).value.trim());
 let MARCA_NO_SERVIDOR=null;   /* null = ainda não se leu: não escrever por cima */
+let MARCA_BLOQUEADA=false;   /* o servidor respondeu mas não entregou a marca: fora de casa e sem sessão */
 async function iniciarMarca(){
   try{
     const d=await apiMemoria('marca');
+    MARCA_BLOQUEADA=false;
     if(d.marca && (marcaVazia() || (!LOGO && d.marca.logo))){ reporMarca(d.marca); calc(); }
-    MARCA_NO_SERVIDOR=JSON.stringify(d.marca);
+    /* só se escreve o que for mudado daqui em diante: entrar num aparelho com uma marca antiga
+       não a põe por cima da do servidor. Sem marca no servidor, este aparelho semeia-a. */
+    MARCA_NO_SERVIDOR=JSON.stringify(d.marca && marcaAtual());
     guardaEstado();
-  }catch(_){ /* fora de casa ou sem servidor: fica a do navegador */ }
+  }catch(_){ MARCA_BLOQUEADA=MEM.online; /* fica a do navegador */ }
 }
 function guardarMarca(){
   if(MARCA_NO_SERVIDOR===null || marcaVazia()) return;
@@ -4853,6 +4857,8 @@ async function numeroFolha(){
 }
 async function imprimirPDF(){
   const pr=el('printable');
+  /* antes de gastar um número de folha: não deixar sair um orçamento sem logótipo às cegas */
+  if(!pr.dataset.guardado && !LOGO && MARCA_BLOQUEADA && !confirm(tr('semLogo'))){ preview(false); mostrarMemoria(); return; }
   /* um orçamento do registo já tem folha: imprime-se tal como saiu */
   if(!pr.dataset.guardado){ await numeroFolha(); calc(); }
   const antes=document.title;
@@ -5134,7 +5140,7 @@ function abreRegisto(on=true){
 }
 
 /* ============ armazenamento local ============ */
-const VERSAO='1.31.1';
+const VERSAO='1.31.2';
 const store={
   get(k,d){ try{ const v=localStorage.getItem('fatia:'+k); return v?JSON.parse(v):d; }catch(_){ return d; } },
   set(k,v){ try{ localStorage.setItem('fatia:'+k,JSON.stringify(v)); return true; }catch(_){ return false; } },
@@ -5385,6 +5391,9 @@ const I18N={
     memLogin:'Entrar',
     memCreate:'Criar utilizador',
     memLogout:'Sair',
+    semLogo:'Este aparelho não tem o logótipo e não o consegue ir buscar sem sessão.\n\nOK = imprimir sem logótipo\nCancelar = entrar em Memória para o ir buscar',
+    memHeld:'Sessão iniciada como {user}. O orçamento ficou como estava. «Carregar» traz a memória do servidor; «Guardar agora» grava a deste aparelho.',
+    memSobrepor:'Gravar substitui a memória do servidor (incluindo presets) pela deste aparelho. Continuar?',
     memSaveNow:'Guardar agora',
     memLoad:'Carregar',
     memClose:'Fechar',
@@ -5725,6 +5734,9 @@ const I18N={
     memLogin:'Log in',
     memCreate:'Create user',
     memLogout:'Log out',
+    semLogo:'This device has no logo and cannot fetch it without signing in.\n\nOK = print without logo\nCancel = sign in under Memory to fetch it',
+    memHeld:'Signed in as {user}. Your quote was left as it was. “Load” brings the server memory; “Save now” stores this device’s.',
+    memSobrepor:'Saving replaces the server memory (presets included) with this device’s. Continue?',
     memSaveNow:'Save now',
     memLoad:'Load',
     memClose:'Close',
@@ -6025,7 +6037,7 @@ function pacoteMemoria(){
 function estadoMemoria(msg){
   const b=el('b_memoria'), label=el('mem_user_label'), st=el('mem_status');
   if(b){
-    b.textContent=MEM.user?tr('bMemoriaUser',{user:MEM.user}):tr('bMemoria');
+    b.textContent=(MEM.user?tr('bMemoriaUser',{user:MEM.user}):tr('bMemoria'))+(MEM.user&&store.get('mem_pausa',false)?' ⏸':'');
     b.classList.toggle('memuser',!!MEM.user);
   }
   if(label) label.textContent=MEM.user?tr('memSession',{user:MEM.user}):tr('memLocal');
@@ -6058,21 +6070,35 @@ async function iniciarMemoriaRemota(){
     MEM.online=true;
     MEM.user=data.user?data.user.username:null;
     estadoMemoria(MEM.user?tr('memRemoteOn'):tr('memServerAvailable'));
-    if(MEM.user) await carregarMemoriaRemota(true);
+    if(MEM.user){
+      if(store.get('mem_pausa',false)) estadoMemoria(tr('memHeld',{user:MEM.user}));
+      else await carregarMemoriaRemota(true);
+    }
   }catch(_){
     MEM.online=false;
     estadoMemoria(tr('memLocalOnly'));
   }
 }
+/* orçamento a meio = dados do utilizador; o exemplo de fábrica e uma folha em branco não contam */
+const chaveTrabalho=j=>JSON.stringify([j.mesas.map(m=>[+m[0]||0,parseT(m[1])]), j.modelos.length, J_VAL.map(i=>j[i])]);
+let FABRICA='';
+const haTrabalho=()=>[jobSnapshot(), ...ABAS.filter((_,i)=>i!==ABA).map(a=>a.job)].some(j=>j
+  && (!!nomeAba(j) || (chaveTrabalho(j)!==FABRICA && !emBranco(j))));
+const emBranco=j=>!(j.modelos||[]).length && !j.mesas.some(m=>+m[0]>0||parseT(m[1])>0)
+  && !['j_manual','j_pol','j_pint','j_km','j_desc','j_promo','j_portes','r_g','r_t','r_e'].some(i=>/[1-9]/.test(j[i]||''));
 async function entrarMemoria(){
   const username=el('mem_user').value.trim(), password=el('mem_pass').value;
   if(!username||!password) return estadoMemoria(tr('memFill'));
   try{
     const data=await apiMemoria('auth/login',{method:'POST',body:JSON.stringify({username,password})});
+    /* a meio de um orçamento a memória do servidor não entra (mudava preços e totais) nem é escrita
+       por cima: fica em pausa até se escolher «Carregar» ou «Guardar agora» */
+    const aMeio=haTrabalho();
+    store.set('mem_pausa',aMeio);
     MEM.user=data.user.username; el('mem_pass').value='';
-    const carregou=await carregarMemoriaRemota(true);
-    if(!carregou) await guardarMemoriaRemota(false);
-    estadoMemoria(tr('memSessionStarted',{user:MEM.user}));
+    if(!aMeio && !await carregarMemoriaRemota(true)) await guardarMemoriaRemota(false);
+    await iniciarMarca();
+    estadoMemoria(tr(aMeio?'memHeld':'memSessionStarted',{user:MEM.user}));
   }catch(e){ estadoMemoria(e.message); }
 }
 async function criarMemoria(){
@@ -6087,13 +6113,14 @@ async function criarMemoria(){
 }
 async function sairMemoria(){
   try{ await apiMemoria('auth/logout',{method:'POST',body:'{}'}); }catch(_){}
-  MEM.user=null; MEM.updated_at=null; estadoMemoria(tr('memSessionEnded'));
+  MEM.user=null; MEM.updated_at=null; store.set('mem_pausa',false); estadoMemoria(tr('memSessionEnded'));
 }
 async function carregarMemoriaRemota(silencioso){
   if(!MEM.user){ if(!silencioso) estadoMemoria(tr('memLoginLoad')); return false; }
   try{
     const data=await apiMemoria('state',{method:'GET'});
     MEM.updated_at=data.updated_at||null;
+    if(!silencioso) store.set('mem_pausa',false);
     const ok=aplicarMemoriaRemota(data.state);
     estadoMemoria(ok?tr('memLoaded',{user:MEM.user}):tr('memEmpty',{user:MEM.user}));
     return ok;
@@ -6108,6 +6135,10 @@ async function guardarMemoriaRemota(manual){
   if(!MEM.user){
     if(manual) estadoMemoria(tr('memLoginSave'));
     return false;
+  }
+  if(store.get('mem_pausa',false)){
+    if(!manual || !confirm(tr('memSobrepor'))) return false;
+    store.set('mem_pausa',false);
   }
   try{
     const data=await apiMemoria('state',{method:'PUT',body:JSON.stringify({state:pacoteMemoria()})});
@@ -6378,6 +6409,7 @@ document.querySelectorAll('input:not(#filpick input):not(#reg input):not(#ccl in
 ligaPicker();
 ligaBobina();
 ligaGiro();
+FABRICA=chaveTrabalho(jobSnapshot());
 const ultimo=store.get('ultimo',null);
 if(ultimo){ try{ repor(ultimo); }catch(_){ calc(); } } else { toggleUsd(); calc(); }
 drawAbas();
