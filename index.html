@@ -6076,7 +6076,14 @@ async function entrarMemoria(){
   try{
     const data=await apiMemoria('auth/login',{method:'POST',body:JSON.stringify({username,password})});
     MEM.user=data.user.username; el('mem_pass').value='';
+    /* quem entra por causa do logótipo está a meio de um orçamento: a memória não o pode levar */
+    const emCurso=MARCA_BLOQUEADA?jobSnapshot():null;
     const carregou=await carregarMemoriaRemota(true);
+    if(carregou && emCurso){
+      if(ABAS[ABA]) ABAS[ABA].job=jobSnapshot();
+      ABAS.push({id:idAba(), job:emCurso}); ABA=ABAS.length-1;
+      jobRepor(emCurso); drawAbas(); guardaEstado();
+    }
     if(!carregou) await guardarMemoriaRemota(false);
     await iniciarMarca();
     estadoMemoria(tr('memSessionStarted',{user:MEM.user}));
