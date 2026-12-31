@@ -53,7 +53,8 @@ with tempfile.TemporaryDirectory() as d:
         assert pede("marca", {"marca": {}}, {**FORA, **cookie["outro"]})[0] == 403
         st, r, _ = pede("marca", headers={**FORA, **cookie["hubert"]})                # fora, o dono
         assert st == 200 and r["marca"] == marca, (st, r)
-        assert pede("marca", {"marca": marca}, {**FORA, **cookie["hubert"]})[0] == 200
+        assert pede("marca", {"marca": {}}, {**FORA, **cookie["hubert"]})[0] == 403    # fora, nem o dono escreve
+        assert pede("marca")[1]["marca"] == marca
     finally:
         srv.terminate()
         srv.wait()

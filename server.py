@@ -894,8 +894,8 @@ class FatiaHandler(SimpleHTTPRequestHandler):
             self.write_json(status, payload)
             return
         if path == "/api/marca":
-            if not self.pode_marca():
-                self.error_json(403, "A marca só se escreve da rede de casa ou com a tua sessão")
+            if not self.de_casa():
+                self.error_json(403, "A marca só se escreve da rede de casa")
                 return
             marca = data.get("marca") if isinstance(data, dict) else None
             if not isinstance(marca, dict):
@@ -921,7 +921,8 @@ class FatiaHandler(SimpleHTTPRequestHandler):
             and not marked_public(self.headers)
 
     def pode_marca(self) -> bool:
-        """A marca (logótipo e contactos) sai para a rede de casa e, de fora, só para o dono com sessão."""
+        """A marca (logótipo e contactos) lê-se da rede de casa e, de fora, só o dono com sessão.
+        Escrever continua só de casa: um aparelho de fora com uma marca antiga não a reescreve."""
         if self.de_casa():
             return True
         user = self.current_user()
