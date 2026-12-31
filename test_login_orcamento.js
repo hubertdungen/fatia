@@ -71,6 +71,16 @@ const espera=ms=>new Promise(r=>setTimeout(r,ms));
       assert.deepStrictEqual(erros,[]);
       await ctx.close();
     }
+    /* só mão de obra e km, sem nome nem peças, também é um orçamento a meio */
+    const c2=await browser.newContext({extraHTTPHeaders:{'X-Fatia-Public':'1'}}), p2=await c2.newPage();
+    await p2.goto(base); await p2.waitForFunction(()=>MEM.online); await espera(800);
+    await p2.evaluate(c=>{ novaAba(); el('j_manual').value='6h00'; el('j_km').value='40'; calc();
+      el('mem_user').value=c.username; el('mem_pass').value=c.password; return entrarMemoria(); },cred);
+    await espera(2500);
+    assert.strictEqual(await p2.evaluate(()=>el('j_manual').value),'6h00','só mão de obra: perdeu-se ao entrar');
+    assert.strictEqual(await servidor(),antes,'só mão de obra: o servidor foi reescrito');
+    assert((await p2.evaluate(()=>el('b_memoria').textContent)).includes('⏸'),'pausa sem aviso');
+    await c2.close();
     /* aparelho novo (só o exemplo de fábrica): entrar tem de carregar a memória do servidor */
     const ctx=await browser.newContext({extraHTTPHeaders:{'X-Fatia-Public':'1'}}), page=await ctx.newPage();
     await page.goto(base); await page.waitForFunction(()=>MEM.online); await espera(800);

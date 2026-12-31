@@ -5393,6 +5393,7 @@ const I18N={
     memLogout:'Sair',
     semLogo:'Este aparelho não tem o logótipo e não o consegue ir buscar sem sessão.\n\nOK = imprimir sem logótipo\nCancelar = entrar em Memória para o ir buscar',
     memHeld:'Sessão iniciada como {user}. O orçamento ficou como estava. «Carregar» traz a memória do servidor; «Guardar agora» grava a deste aparelho.',
+    memSobrepor:'Gravar substitui a memória do servidor (incluindo presets) pela deste aparelho. Continuar?',
     memSaveNow:'Guardar agora',
     memLoad:'Carregar',
     memClose:'Fechar',
@@ -5735,6 +5736,7 @@ const I18N={
     memLogout:'Log out',
     semLogo:'This device has no logo and cannot fetch it without signing in.\n\nOK = print without logo\nCancel = sign in under Memory to fetch it',
     memHeld:'Signed in as {user}. Your quote was left as it was. “Load” brings the server memory; “Save now” stores this device’s.',
+    memSobrepor:'Saving replaces the server memory (presets included) with this device’s. Continue?',
     memSaveNow:'Save now',
     memLoad:'Load',
     memClose:'Close',
@@ -6035,7 +6037,7 @@ function pacoteMemoria(){
 function estadoMemoria(msg){
   const b=el('b_memoria'), label=el('mem_user_label'), st=el('mem_status');
   if(b){
-    b.textContent=MEM.user?tr('bMemoriaUser',{user:MEM.user}):tr('bMemoria');
+    b.textContent=(MEM.user?tr('bMemoriaUser',{user:MEM.user}):tr('bMemoria'))+(MEM.user&&store.get('mem_pausa',false)?' ⏸':'');
     b.classList.toggle('memuser',!!MEM.user);
   }
   if(label) label.textContent=MEM.user?tr('memSession',{user:MEM.user}):tr('memLocal');
@@ -6081,7 +6083,9 @@ async function iniciarMemoriaRemota(){
 const chaveTrabalho=j=>JSON.stringify([j.mesas.map(m=>[+m[0]||0,parseT(m[1])]), j.modelos.length, J_VAL.map(i=>j[i])]);
 let FABRICA='';
 const haTrabalho=()=>[jobSnapshot(), ...ABAS.filter((_,i)=>i!==ABA).map(a=>a.job)].some(j=>j
-  && (!!nomeAba(j) || (chaveTrabalho(j)!==FABRICA && ((j.modelos||[]).length>0 || j.mesas.some(m=>+m[0]>0||parseT(m[1])>0)))));
+  && (!!nomeAba(j) || (chaveTrabalho(j)!==FABRICA && !emBranco(j))));
+const emBranco=j=>!(j.modelos||[]).length && !j.mesas.some(m=>+m[0]>0||parseT(m[1])>0)
+  && !['j_manual','j_pol','j_pint','j_km','j_desc','j_promo','j_portes','r_g','r_t','r_e'].some(i=>/[1-9]/.test(j[i]||''));
 async function entrarMemoria(){
   const username=el('mem_user').value.trim(), password=el('mem_pass').value;
   if(!username||!password) return estadoMemoria(tr('memFill'));
@@ -6132,8 +6136,10 @@ async function guardarMemoriaRemota(manual){
     if(manual) estadoMemoria(tr('memLoginSave'));
     return false;
   }
-  if(manual) store.set('mem_pausa',false);
-  else if(store.get('mem_pausa',false)) return false;
+  if(store.get('mem_pausa',false)){
+    if(!manual || !confirm(tr('memSobrepor'))) return false;
+    store.set('mem_pausa',false);
+  }
   try{
     const data=await apiMemoria('state',{method:'PUT',body:JSON.stringify({state:pacoteMemoria()})});
     MEM.updated_at=data.updated_at;
