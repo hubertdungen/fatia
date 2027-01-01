@@ -3116,7 +3116,7 @@ function cell(val,attrs,cls){
    tr() de tradução em todo o âmbito, e a chamada mais abaixo rebentava assim
    que houvesse um filamento escrito à mão -- com o arranque a morrer aí, ficava
    tudo o que vem depois por ligar, incluindo as escutas do seletor. */
-function drawMesas(){
+function drawMesasBase(){
   const tb=el('tbl_mesas'); tb.innerHTML='';
   mesas.forEach((m,i)=>{
     const cartao=document.createElement('div'); cartao.className='mesa';

@@ -6,14 +6,16 @@ const {spawn}=require('child_process');
 const out=process.argv[2]||fs.mkdtempSync(path.join(os.tmpdir(),'fatia-draft-proof-'));
 fs.mkdirSync(out,{recursive:true});
 (async()=>{
- const srv=spawn('python3',['-m','http.server','18744','--bind','127.0.0.1'],{cwd:__dirname,stdio:'ignore'});
- const browser=await chromium.launch({headless:true,executablePath:process.env.CHROME});
+ const port=await new Promise(resolve=>{const s=require('net').createServer();s.listen(0,'127.0.0.1',()=>{const p=s.address().port;s.close(()=>resolve(p));});});
+ const srv=spawn('python3',['-m','http.server',String(port),'--bind','127.0.0.1'],{cwd:__dirname,stdio:'ignore'});
+ let browser;
  try{
+ browser=await chromium.launch({headless:true,executablePath:process.env.CHROME});
  const make=async host=>{
   const ctx=await browser.newContext({locale:'pt-PT',acceptDownloads:true});
-  await ctx.route('**/*',r=>new URL(r.request().url()).port==='18744'&&!r.request().url().includes('/api/')?r.continue():r.abort());
+  await ctx.route('**/*',r=>new URL(r.request().url()).port===String(port)&&!r.request().url().includes('/api/')?r.continue():r.abort());
   const p=await ctx.newPage();p.on('pageerror',e=>{throw e;});p.on('dialog',d=>d.dismiss());
-  await p.goto(`http://${host}:18744`);await p.waitForTimeout(600);
+  await p.goto(`http://${host}:${port}`);await p.waitForTimeout(600);
   await p.evaluate(()=>{el('lic_ok').checked=true;aceitarLicenca();});
   return p;
  };
@@ -26,8 +28,9 @@ fs.mkdirSync(out,{recursive:true});
    const c=canvas.getContext('2d');c.fillStyle='#153a4a';c.fillRect(0,0,240,70);c.fillStyle='white';c.font='bold 22px sans-serif';c.fillText('MARCA FICTÍCIA',15,43);LOGO=canvas.toDataURL();
    el('b_on').checked=true;el('b_nome').value='Oficina Fictícia';el('b_contacto').value='teste@example.invalid';
    el('s_tax_rate').value='23';el('s_margem').value='41';el('s_kwh').value='0.37';
+   custom.push({n:'Máquina Fictícia X',p:900,kw:0.5,h:4000});drawPrinters();
    el('j_cliente').value='Cliente Fictício A & "Exemplo"';el('j_projeto').value='Protótipo Alfa';
-   mesas=[[123,'2h15','',el('s_printer').value,true,[],3,[],'Mesa Alfa']];drawMesas();
+   mesas=[[123,'2h15','','Máquina Fictícia X',true,[],3,[],'Mesa Alfa']];drawMesas();
    MODELOS=[{n:'Modelo Alfa',t:'1h00',f:'2.75'}];drawModelos();calc();
    FO={dia:'20270101',seq:'777'};calc();guardaEstado();
    novaAba();el('j_cliente').value='Cliente Fictício B';el('j_projeto').value='Protótipo Beta';
@@ -109,6 +112,7 @@ fs.mkdirSync(out,{recursive:true});
   assert.equal(dest.pdf,src.pdf,'PDF alterado '+i);
   await b.evaluate(async()=>{window.print=()=>{};MARCA_BLOQUEADA=true;await imprimirPDF();});
 
+  if(i===0){await b.evaluate(()=>drawMesas());assert.equal(await b.locator('#tbl_mesas select').first().inputValue(),'Máquina Fictícia X','máquina capturada ausente após redesenho');}
   assert.equal(dest.fields.s_margem,'2','definições destino mudaram');
   for(const [p,tag] of [[a,'origem'],[b,'destino']]){
    await p.emulateMedia({media:'print'});await p.pdf({path:path.join(out,`${tag}-${i+1}.pdf`),printBackground:true,preferCSSPageSize:true});await p.emulateMedia({media:'screen'});
@@ -128,6 +132,7 @@ fs.mkdirSync(out,{recursive:true});
  await b.waitForTimeout(200);assert.equal(await b.evaluate(()=>window.PWN),undefined,'XSS em acabamento');
  // Trabalho só de modelação, sem mesas, e tempo em minutos preservado literalmente.
  await a.evaluate(()=>{novaAba();mesas=[];MODELOS=[{n:'Só modelação',t:'60',f:'2'}];el('j_manual').value='150';drawMesas();drawModelos();calc();});
+ const emptyBefore=await photo(a);await a.evaluate(()=>draftBundle(true));assert.equal(await photo(a),emptyBefore,'exportar alterou aba nativa sem mesas');
  const empty=await a.evaluate(()=>draftBundle(false));
  await b.evaluate(data=>{draftPreview(data,'import');draftConfirm();if(el('draft_error').textContent) throw Error(el('draft_error').textContent);mudaAba(ABAS.length-1);},empty);
  assert.deepStrictEqual(await b.evaluate(()=>mesas),[],'mesa vazia inventada na importação');
@@ -142,5 +147,5 @@ fs.mkdirSync(out,{recursive:true});
  await a.evaluate(data=>{draftPreview(data,'import');draftConfirm();if(el('draft_error').textContent) throw Error(el('draft_error').textContent);}, {...changed,drafts:changed.drafts.map(d=>({...d,id:'copia-'+d.id}))});
  fs.writeFileSync(path.join(out,'exemplo-rascunhos.json'),JSON.stringify(packet,null,2));
  console.log('PASS: duas origens/perfis, duas propostas, totais/PDF/identidade/abas, cancelar, duplicados, inválido, persistência, edição. Evidência:',out);
- }finally{await browser.close();srv.kill();}
+ }finally{if(browser) await browser.close();srv.kill();}
 })().catch(e=>{console.error(e);process.exit(1);});

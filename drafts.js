@@ -43,6 +43,7 @@ function draftWithContext(context,fn){
     portes=saved.portes; Object.assign(TRANSP,saved.transp); IDIOMA=saved.idioma;
   }
 }
+function drawMesas(){return draftWithContext(draftActive()&&draftActive().context,()=>drawMesasBase());}
 function calc(){ return draftWithContext(draftActive()&&draftActive().context,()=>calcBase()); }
 function jobRepor(j){return draftWithContext(draftActive()&&draftActive().context,()=>jobReporBase(j));}
 function draftCompute(job,context){
@@ -56,6 +57,8 @@ function draftCompute(job,context){
     mesas=saved.mesas;MODELOS=saved.modelos;BAIXAS=saved.baixas;
     BOB_SNAP=saved.snap;PORTES_BOB=saved.portesBob;BLOCOS=saved.blocos;
     J_VAL.forEach(k=>el(k).value=saved.job[k]);J_CHK.forEach(k=>el(k).checked=saved.job[k]);
+    draftWithContext(draftActive()&&draftActive().context,()=>{drawMesas();drawModelos();calc();});
+    J_VAL.forEach(k=>el(k).value=saved.job[k]);
   }
 }
 function draftJob(){
