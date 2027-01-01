@@ -906,12 +906,23 @@ footer a{color:var(--blue);text-decoration:none}
     <button class="ghost" onclick="exportSettings()" data-i18n="bExportar">↓ Exportar</button>
     <button class="ghost" onclick="document.getElementById('imp').click()" data-i18n="bImportar">↑ Importar</button>
     <input type="file" id="imp" accept=".json" style="display:none" onchange="importSettings(event)">
+    <button class="ghost" onclick="draftExport()">↓ Exportar rascunhos</button>
+    <button class="ghost" onclick="el('draft_file').click()">↑ Importar rascunhos</button>
+    <input type="file" id="draft_file" accept=".json,application/json" hidden onchange="draftReadFile(event)">
     <button class="ghost" id="b_memoria" onclick="mostrarMemoria()" data-i18n="bMemoria">Memória</button>
     <button class="ghost" id="b_instalar" style="display:none" onclick="instalarApp()" data-i18n="bInstalar">⤓ Instalar app</button>
     <div class="mgrupo" data-i18n="mSobre">Sobre</div>
     <button class="ghost" onclick="mostrarLicenca(1)" data-i18n="mLicenca">Licença</button>
   </div>
 </aside>
+<dialog id="draft_dialog" aria-labelledby="draft_title" oncancel="draftCancel()" style="background:var(--panel);color:var(--txt);border:1px solid var(--line);border-radius:14px;width:min(560px,90vw);max-height:85vh">
+  <h3 id="draft_title"></h3><p id="draft_note"></p>
+  <button onclick="el('draft_rows').querySelectorAll('input').forEach(e=>e.checked=true)">Todos</button>
+  <button onclick="el('draft_rows').querySelectorAll('input').forEach(e=>e.checked=false)">Nenhum</button>
+  <div id="draft_rows" style="max-height:45vh;overflow:auto"></div>
+  <p id="draft_error" role="alert" style="color:var(--bad)"></p>
+  <button onclick="draftCancel()">Cancelar</button> <button onclick="draftConfirm()">Confirmar</button>
+</dialog>
 <datalist id="dl_clientes"></datalist>
 <aside id="reg" aria-label="Registo">
   <div class="rhd"><b data-i18n="regTitulo">📒 Registo de trabalhos</b>
@@ -983,6 +994,7 @@ footer a{color:var(--blue);text-decoration:none}
 
 <!-- um separador por orcamento em curso: falar com uma pessoa, saltar para outra e voltar -->
 <div class="abas" id="abas"></div>
+<p id="draft_status" role="status" hidden>Rascunho importado: preços e cabeçalho de origem. Podes editar o trabalho; as Definições continuam a ser as deste aparelho.</p>
 
 <div class="grid">
 
@@ -1583,6 +1595,7 @@ function preview(on=true){
 }
 </script>
 
+<script src="drafts.js"></script>
 <script>
 /* ============ valores iniciais ============ */
 const DEF = {
@@ -3103,7 +3116,7 @@ function cell(val,attrs,cls){
    tr() de tradução em todo o âmbito, e a chamada mais abaixo rebentava assim
    que houvesse um filamento escrito à mão -- com o arranque a morrer aí, ficava
    tudo o que vem depois por ligar, incluindo as escutas do seletor. */
-function drawMesas(){
+function drawMesasBase(){
   const tb=el('tbl_mesas'); tb.innerHTML='';
   mesas.forEach((m,i)=>{
     const cartao=document.createElement('div'); cartao.className='mesa';
@@ -3248,7 +3261,7 @@ function drawMesas(){
   });
 }
 function opcoesImpressora(){
-  const g=l=>l.map(m=>`<option value="${m.n}">${m.n}</option>`).join('');
+  const g=l=>l.map(m=>`<option value="${htmlEsc(m.n)}">${htmlEsc(m.n)}</option>`).join('');
   return '<option value="">↳ a impressora das Definições</option>'
     + PRINTERS.map(x=>`<optgroup label="${x.g}">${g(x.l)}</optgroup>`).join('')
     + (custom.length?`<optgroup label="As minhas">${g(custom)}</optgroup>`:'');
@@ -3308,7 +3321,7 @@ function drawPrinters(){
   const favL=todasImp().filter(m=>favs.includes(m.n));
   s.innerHTML='<option value="">Personalizada / valores atuais</option>'
     + (favL.length?`<optgroup label="★ Favoritas">${favL.map(opt).join('')}</optgroup>`:'')
-    + PRINTERS.map(g=>`<optgroup label="${g.g}">${g.l.map(opt).join('')}</optgroup>`).join('')
+    + PRINTERS.map(g=>`<optgroup label="${htmlEsc(g.g)}">${g.l.map(opt).join('')}</optgroup>`).join('')
     + (custom.length?`<optgroup label="As minhas">${custom.map(opt).join('')}</optgroup>`:'');
   s.value=[...s.options].some(o=>o.value===keep)?keep:'';
   el('b_fav').style.color = (s.value&&favs.includes(s.value))?'var(--accent)':'';
@@ -3474,8 +3487,8 @@ function drawPortesSel(){
   s.innerHTML='<option value="0">Sem portes / entrega em mão</option>'
     +'<option value="auto">Mais barato disponível</option>'
     +'<optgroup label="Entrega própria"><option value="carro">Entrega por carro (viatura própria)</option></optgroup>'
-    + TRANSP.grupos.map(g=>`<optgroup label="${g.g}">`
-        + g.s.map(x=>`<option value="${x.id}">${x.n}</option>`).join('')+'</optgroup>').join('')
+    + TRANSP.grupos.map(g=>`<optgroup label="${htmlEsc(g.g)}">`
+        + g.s.map(x=>`<option value="${htmlEsc(x.id)}">${htmlEsc(x.n)}</option>`).join('')+'</optgroup>').join('')
     +'<optgroup label="Outro"><option value="custom">Tabela personalizada</option>'
     +'<option value="man">Valor manual</option></optgroup>';
   s.value=[...s.options].some(o=>o.value===keep)?keep:'0';
@@ -3678,7 +3691,7 @@ function promoParaTotal(){
 /* blocos de trabalho — dá para orçamentar só modelação, só impressão ou só acabamento */
 let BLOCOS={mod:true, imp:true, pos:true};
 
-function calc(){
+function calcBase(){
   const kwh=num('s_kwh');
   /* blocos desligados não entram no cálculo nem no orçamento do cliente */
   const bMod=BLOCOS.mod, bImp=BLOCOS.imp, bPos=BLOCOS.pos;
@@ -4320,7 +4333,7 @@ function renderHist(taxaAtual){
   hist.slice(0,12).forEach((r,i)=>{
     const linha=document.createElement('tr');
     const lbl={1:['Aceite','ok'],0:['Recusado','no'],2:['Pendente','']}[r.e];
-    linha.innerHTML=`<td>${r.d}</td><td>${r.c}</td><td>${eur(r.t)}</td>
+    linha.innerHTML=`<td>${htmlEsc(r.d)}</td><td>${htmlEsc(r.c)}</td><td>${eur(r.t)}</td>
       <td>${(r.h||0).toFixed(2).replace('.',',')}</td><td class="${lbl[1]}">${lbl[0]}</td>`;
     const td=document.createElement('td'), b=document.createElement('button');
     b.className='del'; b.textContent='×';
@@ -4482,17 +4495,17 @@ function buildPrint(x){
   /* sem mesas não há impressão nenhuma para faturar — nem linha, nem ficha técnica */
   if(x.temImp)
     rows.push([`Impressão 3D — ${x.pecas} peça(s)`,
-               `${x.material} · ${Math.round(x.gTot)} g de material · ${hm(x.mTot)} de impressão`
+               `${esc(x.material)} · ${Math.round(x.gTot)} g de material · ${hm(x.mTot)} de impressão`
                + (x.nMesas>1?` · ${x.nMesas} ciclos de máquina`:''),
                x.impressao]);
   if(x.temAcab)
-    rows.push([x.acabTitulo||'Acabamento',
-               [x.detAcab?x.detAcab.charAt(0).toUpperCase()+x.detAcab.slice(1):'',
+    rows.push([esc(x.acabTitulo||'Acabamento'),
+               [x.detAcab?esc(x.detAcab.charAt(0).toUpperCase()+x.detAcab.slice(1)):'',
                 (x.acabPrep!==false&&x.temImp)?`preparação e verificação de ${x.nMesas} impressão(ões)`:'',
                 (x.acabMin!==false&&x.minutosAcab>0)?`${x.minutosAcab} min de trabalho manual`:''
                ].filter(Boolean).join(' · '),
                x.acabamento]);
-  if(x.portes>0) rows.push([x.portesTit||'Portes de envio', x.transp, x.portes]);
+  if(x.portes>0) rows.push([x.portesTit||'Portes de envio', esc(x.transp), x.portes]);
   const descTot=x.desc+x.promo+(x.pac||0)+(x.arred<0?-x.arred:0);
   /* o desconto deixa de ser um numero caido do ceu: diz-se de onde vem, na mesma
      letra pequena das outras linhas -- discreto, mas sem deixar duvidas */
@@ -4760,12 +4773,14 @@ function jobSnapshot(){
   J_CHK.forEach(i=>j[i]=el(i).checked);
   return j;
 }
-function jobRepor(j){
+function jobReporBase(j){
   if(!j) return;
+  if(draftActive() && ![...el('j_portes').options].some(o=>o.value===j.j_portes))
+    el('j_portes').add(new Option(j.j_portes,j.j_portes));
   J_VAL.forEach(i=>{ if(j[i]!==undefined) el(i).value=j[i]; });
-  ['j_manual','j_pol','j_pint'].forEach(i=>el(i).value=hmIn(parseT(el(i).value)));  /* gravados antigos vinham em minutos */
+  if(!draftActive()) ['j_manual','j_pol','j_pint'].forEach(i=>el(i).value=hmIn(parseT(el(i).value)));  /* gravados antigos vinham em minutos */
   J_CHK.forEach(i=>{ if(j[i]!==undefined) el(i).checked=j[i]; });
-  mesas=(Array.isArray(j.mesas)&&j.mesas.length)
+  mesas=(Array.isArray(j.mesas)&&(j.mesas.length||draftActive()))
     ? j.mesas.map(normMesa)
     : [[0,'','',el('s_printer').value||'',true,[],1,[]]];
   MODELOS=Array.isArray(j.modelos)?j.modelos.map(normModelo):[];
@@ -4787,6 +4802,7 @@ function nomeAba(j){
 }
 function drawAbas(){
   const box=el('abas'); if(!box) return;
+  el('draft_status').hidden=!draftActive();
   if(!ABAS.length) ABAS=[{id:idAba(), job:null}];
   if(ABA>=ABAS.length) ABA=ABAS.length-1;
   /* o separador aberto vale pelo que está nos campos, não pelo que foi gravado */
@@ -4858,7 +4874,7 @@ async function numeroFolha(){
 async function imprimirPDF(){
   const pr=el('printable');
   /* antes de gastar um número de folha: não deixar sair um orçamento sem logótipo às cegas */
-  if(!pr.dataset.guardado && !LOGO && MARCA_BLOQUEADA && !confirm(tr('semLogo'))){ preview(false); mostrarMemoria(); return; }
+  if(!pr.dataset.guardado && !(draftActive()?draftActive().context.logo:LOGO) && MARCA_BLOQUEADA && !confirm(tr('semLogo'))){ preview(false); mostrarMemoria(); return; }
   /* um orçamento do registo já tem folha: imprime-se tal como saiu */
   if(!pr.dataset.guardado){ await numeroFolha(); calc(); }
   const antes=document.title;
@@ -5140,7 +5156,7 @@ function abreRegisto(on=true){
 }
 
 /* ============ armazenamento local ============ */
-const VERSAO='1.31.2';
+const VERSAO='1.32.0';
 const store={
   get(k,d){ try{ const v=localStorage.getItem('fatia:'+k); return v?JSON.parse(v):d; }catch(_){ return d; } },
   set(k,v){ try{ localStorage.setItem('fatia:'+k,JSON.stringify(v)); return true; }catch(_){ return false; } },
@@ -5967,6 +5983,7 @@ function mudarIdioma(lang){
 }
 function estado(){
   const o=collect();
+  if(DRAFT_BACKUP) o.draft_backup=DRAFT_BACKUP;
   o.favs=favs; o.custom=custom; o.simples=SIMPLES; o.fechados=[...FECHADOS]; o.idioma=IDIOMA;
   o.blocos={...BLOCOS};
   o.preset=el('p_sel').value;
@@ -5974,7 +5991,7 @@ function estado(){
   J_CHK.forEach(i=>o[i]=el(i).checked);
   /* os separadores viajam com o estado: memória remota e Exportar incluídos */
   if(ABAS[ABA]) ABAS[ABA].job=jobSnapshot();
-  o.abas=ABAS.map(a=>({id:a.id, job:a.job}));
+  o.abas=ABAS.map(a=>({id:a.id, job:a.job,...(a.draft?{draft:a.draft}:{})}));
   o.aba=ABA;
   return o;
 }
@@ -6003,10 +6020,11 @@ function repor(o){
      separadores: nesse caso ficam os que já estavam abertos, e o trabalho
      acabado de repor passa a ser o do separador à vista. */
   if(Array.isArray(o.abas) && o.abas.length){
-    ABAS=o.abas.map(a=>({id:a.id||idAba(), job:a.job||null}));
+    ABAS=o.abas.map(a=>({id:a.id||idAba(), job:a.job||null,...(a.draft?{draft:a.draft}:{})}));
     ABA=Math.min(Math.max(0,+o.aba||0),ABAS.length-1);
     REG=(ABAS[ABA].job||{}).registo||null;
     FO=(ABAS[ABA].job||{}).folha||null;
+    if(draftActive()) jobRepor(ABAS[ABA].job);
   }
   drawAbas();
 }
@@ -6025,10 +6043,11 @@ function guardaEstado(){
 const MEM={user:null,updated_at:null,online:false};
 let memT;
 function pacoteMemoria(){
+  const ultimo=estado();delete ultimo.draft_backup;
   return {
     versao:VERSAO,
     idioma:IDIOMA,
-    ultimo:estado(),
+    ultimo,
     presets:presets(),
     licenca:store.get('licenca',0),
     lic_uso:store.get('lic_uso','')
@@ -6037,7 +6056,7 @@ function pacoteMemoria(){
 function estadoMemoria(msg){
   const b=el('b_memoria'), label=el('mem_user_label'), st=el('mem_status');
   if(b){
-    b.textContent=(MEM.user?tr('bMemoriaUser',{user:MEM.user}):tr('bMemoria'))+(MEM.user&&store.get('mem_pausa',false)?' ⏸':'');
+    b.textContent=(MEM.user?tr('bMemoriaUser',{user:MEM.user}):tr('bMemoria'))+(MEM.user&&(store.get('mem_pausa',false)||ABAS.some(a=>a.draft))?' ⏸':'');
     b.classList.toggle('memuser',!!MEM.user);
   }
   if(label) label.textContent=MEM.user?tr('memSession',{user:MEM.user}):tr('memLocal');
@@ -6071,7 +6090,7 @@ async function iniciarMemoriaRemota(){
     MEM.user=data.user?data.user.username:null;
     estadoMemoria(MEM.user?tr('memRemoteOn'):tr('memServerAvailable'));
     if(MEM.user){
-      if(store.get('mem_pausa',false)) estadoMemoria(tr('memHeld',{user:MEM.user}));
+      if(store.get('mem_pausa',false)||ABAS.some(a=>a.draft)) estadoMemoria(tr('memHeld',{user:MEM.user}));
       else await carregarMemoriaRemota(true);
     }
   }catch(_){
@@ -6119,6 +6138,7 @@ async function carregarMemoriaRemota(silencioso){
   if(!MEM.user){ if(!silencioso) estadoMemoria(tr('memLoginLoad')); return false; }
   try{
     const data=await apiMemoria('state',{method:'GET'});
+    if(ABAS.some(a=>a.draft)){estadoMemoria('Rascunhos importados: memória remota em pausa.');return false;}
     MEM.updated_at=data.updated_at||null;
     if(!silencioso) store.set('mem_pausa',false);
     const ok=aplicarMemoriaRemota(data.state);
@@ -6132,6 +6152,10 @@ function agendarMemoriaRemota(){
   memT=setTimeout(()=>guardarMemoriaRemota(false),1600);
 }
 async function guardarMemoriaRemota(manual){
+  if(ABAS.some(a=>a.draft)){
+    if(manual) estadoMemoria('Rascunhos importados: memória remota em pausa. Exporta os rascunhos para os transferir.');
+    return false;
+  }
   if(!MEM.user){
     if(manual) estadoMemoria(tr('memLoginSave'));
     return false;
@@ -6397,13 +6421,13 @@ el('j_mostrar_mod').addEventListener('change',calc);
 ['s_tax_nome','s_tax_rate'].forEach(i=>el(i).addEventListener('input',marcarTaxCustom));
 /* o :not(#filpick *) tira a caixa de procura do seletor: escrever lá dentro
    não é mexer no orçamento, e a cada tecla corria um calc() inteiro */
-document.querySelectorAll('input:not(#filpick input):not(#reg input):not(#ccl input),select:not(#filpick select):not(#reg select)')
+document.querySelectorAll('input:not(#draft_file):not(#filpick input):not(#reg input):not(#ccl input),select:not(#filpick select):not(#reg select)')
   .forEach(i=>i.addEventListener('input',calc));
 el('s_auto_kwh').addEventListener('change',toggleAuto);
 el('s_auto_usd').addEventListener('change',toggleUsd);
 ['s_iva','s_kwh_add'].forEach(i=>el(i).addEventListener('input',applySpot));
 /* j_pecas é derivado das mesas: quem mexe no escalão de desconto é mudaPecas() */
-document.querySelectorAll('input:not(#filpick input):not(#reg input):not(#ccl input),select:not(#filpick select):not(#reg select)').forEach(i=>{
+document.querySelectorAll('input:not(#draft_file):not(#filpick input):not(#reg input):not(#ccl input),select:not(#filpick select):not(#reg select)').forEach(i=>{
   i.addEventListener('input',guardaEstado); i.addEventListener('change',guardaEstado);
 });
 ligaPicker();
@@ -6411,6 +6435,7 @@ ligaBobina();
 ligaGiro();
 FABRICA=chaveTrabalho(jobSnapshot());
 const ultimo=store.get('ultimo',null);
+DRAFT_BACKUP=ultimo&&ultimo.draft_backup||null;
 if(ultimo){ try{ repor(ultimo); }catch(_){ calc(); } } else { toggleUsd(); calc(); }
 drawAbas();
 aplicarIdioma();
